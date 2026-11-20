@@ -13,6 +13,7 @@ from __future__ import annotations
 from typing import Callable, Optional
 
 from ..memory import canonical_from_mapping, check_response
+from .bant import score_bant
 from .commitment import classify_commitment
 from .contract import (
     CommitmentCategory,
@@ -64,6 +65,12 @@ def reason(req: ReasonRequest, generate: GenerateFn = _stub_generate) -> Respons
         # Valor financeiro nao confere -> escala; o LATE nao auto-envia.
         outcome = Outcome.ESCALATE
 
+    bant = (
+        gen["bant"]
+        if "bant" in gen
+        else score_bant(*(turn.text for turn in req.history if turn.role == "user"), req.message)
+    )
+
     return build_envelope(
         req,
         response_text=response_text,
@@ -72,5 +79,5 @@ def reason(req: ReasonRequest, generate: GenerateFn = _stub_generate) -> Respons
         commitment_category=commitment,
         rapport=gen.get("rapport", "__inherit__"),
         stage=gen.get("stage"),
-        bant=gen.get("bant"),
+        bant=bant,
     )

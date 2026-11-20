@@ -1,7 +1,7 @@
 """Fase 1 - loader + gate ligados no /reason: dinheiro errado -> escala."""
 import uuid
 
-from commercial_reasoner.service.contract import CommitmentCategory, Outcome, ReasonRequest, Technique
+from commercial_reasoner.service.contract import CommitmentCategory, Outcome, ReasonRequest, Technique, Turn
 from commercial_reasoner.service.reasoning import GeneratedTurn, reason
 
 
@@ -93,3 +93,18 @@ def test_commitment_category_none_explicita_do_gerador_vence_heuristico():
         generate=_gen("Nao oferecemos desconto neste curso.", commitment_category=None),
     )
     assert env.commitment_category is None
+
+
+def test_bant_e_calculado_so_da_fala_do_cliente():
+    req = _req()
+    req.history = [Turn(role="bot", text="Posso aprovar e preciso com urgencia.")]
+    req.message = "Quero começar hoje, mas vou falar com meu marido sobre o valor."
+
+    env = reason(req, generate=_gen("Quer que eu explique a turma?"))
+
+    assert env.bant == {"budget": 10, "authority": 5, "need": 10, "timeline": 10}
+
+
+def test_bant_explicito_do_gerador_tem_prioridade():
+    env = reason(_req(), generate=_gen("Quer que eu explique a turma?", bant={"budget": 7}))
+    assert env.bant == {"budget": 7}

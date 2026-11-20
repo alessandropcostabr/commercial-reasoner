@@ -75,13 +75,13 @@ def test_playbook_do_request_substitui_arquivo_global_e_vazio_o_suprime(monkeypa
     assert "REGRA GLOBAL NAO USAR" in legacy_prompt
 
 
-def test_messages_monta_system_history_user(monkeypatch, tmp_path):
+def test_messages_reinjeta_so_historico_do_cliente(monkeypatch, tmp_path):
     monkeypatch.setenv("LLM_SOUL_PATH", str(tmp_path / "nao_existe.md"))
     monkeypatch.setenv("LLM_PLAYBOOK_PATH", str(tmp_path / "nao_existe2.md"))
     msgs = build_messages(_req())
     assert msgs[0]["role"] == "system"
     assert msgs[1] == {"role": "user", "content": "oi"}
-    assert msgs[2] == {"role": "assistant", "content": "ola!"}
+    assert {"role": "assistant", "content": "ola!"} not in msgs
     assert msgs[-1] == {"role": "user", "content": "quanto custa?"}
 
 

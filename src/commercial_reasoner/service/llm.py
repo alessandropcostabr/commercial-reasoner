@@ -106,8 +106,10 @@ def build_system_prompt(req: ReasonRequest) -> str:
 def build_messages(req: ReasonRequest) -> list[dict]:
     msgs: list[dict] = [{"role": "system", "content": build_system_prompt(req)}]
     for turn in req.history:
-        role = "assistant" if turn.role == "bot" else "user"
-        msgs.append({"role": role, "content": turn.text})
+        # Fala passada do agente nunca e memoria reinjetavel: pode conter uma
+        # cotacao alucinada. Os fatos autoritativos ja estao no system prompt.
+        if turn.role == "user":
+            msgs.append({"role": "user", "content": turn.text})
     msgs.append({"role": "user", "content": req.message})
     return msgs
 
