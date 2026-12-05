@@ -27,9 +27,10 @@ LATE  ◄──POST webhook──  engine        (engine devolve resposta + meta
 
 ## 2. Request — `POST /reason` (LATE → engine)
 
-Antes do parse, a engine aceita no máximo 16 KiB e exige exatamente um
+Antes do parse, a engine aceita no máximo 16 KiB em até 5 segundos e exige exatamente um
 `Webhook-Signature: base64(hmac-sha256(rawBody, ingress-secret))`. A assinatura usa
-os bytes crus recebidos. Corpo grande retorna 413; assinatura ausente, duplicada,
+os bytes crus recebidos. Corpo grande retorna 413 e o prazo excedido retorna 408.
+Assinatura ausente, duplicada,
 malformada ou inválida retorna 401; segredo de ingresso ausente retorna 503; JSON ou
 schema inválido retorna 422. Nenhuma dessas respostas cria tarefa de background ou
 callback. `LATE_ENGINE_INGRESS_SECRET` configura a chave ativa; durante rotação,
@@ -72,6 +73,11 @@ antigos; o LATE novo sempre envia a chave, inclusive `""`.
 ---
 
 ## 3. Response — webhook (engine → LATE)
+
+O provedor opera com orçamento cumulativo de 225 segundos, incluindo os retries.
+A entrega do callback tem orçamento independente de 10 segundos. Selecionar
+`COMMERCIAL_REASONER_LLM=llm` exige credencial e URL HTTPS válidas antes do
+`202`. O modo omitido usa o stub determinístico para testes de contrato.
 
 Corpo JSON. **Validação estrita no LATE ANTES de qualquer efeito** — campo faltando ou fora de
 domínio = envelope rejeitado por inteiro + escalonamento humano (não é "categoria outro").

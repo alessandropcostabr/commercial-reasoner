@@ -25,10 +25,10 @@ custo zero, ciente do 429.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
-import time
 from pathlib import Path
 from typing import Any, Optional
 
@@ -43,6 +43,7 @@ _DEFAULT_BASE = "https://openrouter.ai/api/v1"
 _DEFAULT_MODEL = "qwen/qwen3-30b-a3b-instruct-2507"
 
 _BACKOFF_SECONDS = (0.5, 1.0, 2.0)  # 1 tentativa + 3 retries
+LLM_TIMEOUT_SECONDS = 225  # 225 s + callback de 10 s dentro dos 300 s do nó LATE.
 
 
 def _is_transient(status: int) -> bool:
@@ -213,14 +214,26 @@ def parse_structured(raw: str) -> dict:
     return out
 
 
-def llm_generate(req: ReasonRequest) -> GeneratedTurn:
+def llm_settings() -> tuple[str, str, str]:
     key = os.environ.get("LLM_API_KEY")
     if not key:  # fail-closed
         raise RuntimeError("LLM_API_KEY ausente")
     base = os.environ.get("LLM_BASE_URL", _DEFAULT_BASE)
-    if not base.lower().startswith("https://"):  # nunca mandar o bearer em cleartext (L91)
+    try:
+        url = httpx.URL(base)
+    except httpx.InvalidURL:
+        raise RuntimeError("LLM_BASE_URL invalida") from None
+    if url.scheme != "https" or not url.host:  # nunca mandar o bearer em cleartext
         raise RuntimeError("LLM_BASE_URL deve ser HTTPS")
-    model = os.environ.get("LLM_MODEL", _DEFAULT_MODEL)
+    return key, base.rstrip("/"), os.environ.get("LLM_MODEL", _DEFAULT_MODEL)
+
+
+def llm_generate(req: ReasonRequest) -> GeneratedTurn:
+    return asyncio.run(_llm_generate(req))
+
+
+async def _llm_generate(req: ReasonRequest) -> GeneratedTurn:
+    key, base, model = llm_settings()
     payload = {
         "model": model,
         "messages": build_messages(req),
@@ -235,24 +248,28 @@ def llm_generate(req: ReasonRequest) -> GeneratedTurn:
     # mata a task sem retry nem callback e trava a run do LATE - entao 4xx nao-
     # transitorio tambem ESCALA. Pre-checks de config (chave/HTTPS) ja levantaram
     # acima, de proposito (erro de deploy).
-    for attempt in range(len(_BACKOFF_SECONDS) + 1):
-        try:
-            resp = httpx.post(f"{base}/chat/completions", headers=headers, json=payload, timeout=90)
-            resp.raise_for_status()
-        except httpx.HTTPStatusError as exc:
-            if not _is_transient(exc.response.status_code):
-                break  # 4xx -> escala (nao repete, nao levanta)
-        except httpx.RequestError:
-            pass  # timeout/conexao -> transitorio
-        else:
-            try:
-                text = resp.json()["choices"][0]["message"]["content"]
-            except (ValueError, KeyError, IndexError, TypeError):
-                break
-            if not isinstance(text, str):
-                break
-            return GeneratedTurn(**parse_structured(text.strip()))
-        if attempt < len(_BACKOFF_SECONDS):
-            time.sleep(_BACKOFF_SECONDS[attempt])
+    try:
+        async with asyncio.timeout(LLM_TIMEOUT_SECONDS), httpx.AsyncClient(timeout=90) as client:
+            for attempt in range(len(_BACKOFF_SECONDS) + 1):
+                try:
+                    resp = await client.post(f"{base}/chat/completions", headers=headers, json=payload)
+                    resp.raise_for_status()
+                except httpx.HTTPStatusError as exc:
+                    if not _is_transient(exc.response.status_code):
+                        break  # 4xx -> escala (nao repete, nao levanta)
+                except httpx.RequestError:
+                    pass  # timeout/conexao -> transitorio
+                else:
+                    try:
+                        text = resp.json()["choices"][0]["message"]["content"]
+                    except (ValueError, KeyError, IndexError, TypeError):
+                        break
+                    if not isinstance(text, str):
+                        break
+                    return GeneratedTurn(**parse_structured(text.strip()))
+                if attempt < len(_BACKOFF_SECONDS):
+                    await asyncio.sleep(_BACKOFF_SECONDS[attempt])
+    except TimeoutError:
+        pass
 
     return GeneratedTurn(response_text="", outcome=Outcome.ESCALATE)

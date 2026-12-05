@@ -62,6 +62,39 @@ def test_reason_falha_fechado_sem_segredo_de_ingresso(monkeypatch):
     assert r.status_code == 503
 
 
+def test_reason_modo_llm_sem_credencial_falha_antes_de_aceitar(monkeypatch):
+    client, _ = _client(monkeypatch)
+    monkeypatch.setenv("COMMERCIAL_REASONER_LLM", "llm")
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
+    assert _post(client, _payload()).status_code == 503
+
+
+def test_ingresso_tem_prazo_total_mesmo_com_corpo_fragmentado_e_ativo(monkeypatch):
+    import commercial_reasoner.service.app as appmod
+
+    monkeypatch.setattr(appmod, "BODY_TIMEOUT_SECONDS", 0.03)
+
+    def unexpected(*args):
+        pytest.fail("corpo incompleto chegou ao verificador de assinatura")
+
+    monkeypatch.setattr(appmod, "_verify_ingress_signature", unexpected)
+    sent = []
+
+    async def fragments():
+        for _ in range(100):
+            sent.append(1)
+            yield b"x"
+            await asyncio.sleep(0.005)
+
+    async def send():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            return await client.post("/reason", content=fragments())
+
+    response = asyncio.run(send())
+    assert response.status_code == 408
+    assert 1 <= len(sent) < 100
+
+
 def test_reason_rejeita_payload_malformado(monkeypatch):
     client, _ = _client(monkeypatch)
     r = _post(client, {"message": "faltou o token e o stage"})
@@ -86,6 +119,7 @@ def test_webhook_entregue_com_assinatura_valida(monkeypatch):
             captured["url"] = url
             captured["raw"] = content
             captured["sig"] = headers["x-webhook-signature"]
+            return httpx.Response(200)
 
     import commercial_reasoner.service.app as appmod
 
