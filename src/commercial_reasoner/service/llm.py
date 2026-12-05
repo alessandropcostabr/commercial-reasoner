@@ -239,13 +239,19 @@ def llm_generate(req: ReasonRequest) -> GeneratedTurn:
         try:
             resp = httpx.post(f"{base}/chat/completions", headers=headers, json=payload, timeout=90)
             resp.raise_for_status()
-            text = resp.json()["choices"][0]["message"]["content"].strip()
-            return GeneratedTurn(**parse_structured(text))
         except httpx.HTTPStatusError as exc:
             if not _is_transient(exc.response.status_code):
                 break  # 4xx -> escala (nao repete, nao levanta)
         except httpx.RequestError:
             pass  # timeout/conexao -> transitorio
+        else:
+            try:
+                text = resp.json()["choices"][0]["message"]["content"]
+            except (ValueError, KeyError, IndexError, TypeError):
+                break
+            if not isinstance(text, str):
+                break
+            return GeneratedTurn(**parse_structured(text.strip()))
         if attempt < len(_BACKOFF_SECONDS):
             time.sleep(_BACKOFF_SECONDS[attempt])
 

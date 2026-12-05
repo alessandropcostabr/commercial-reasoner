@@ -44,10 +44,9 @@ What the numeric scan does:
   1.200" when cash is R$ 1.000) is blocked. A correct amount stated without a specific
   modality is allowed (it's a valid figure). The gate reasons over payment modalities, not
   product identity.
-- On a block, the engine does not suppress the text itself: it flips the response `outcome`
-  to `escalate` and still returns the original `response_text` in the callback. Keeping it
-  away from the customer depends on the integrator (e.g. LATE) honoring `escalate` and
-  holding the reply for human review instead of auto-sending.
+- On a block, the engine sets `outcome` to `escalate` and replaces the generated
+  text with a neutral handoff message. The integrator uses the outcome to transfer
+  the conversation to a human without sending the callback text.
 
 Scope of the numeric gate: it operates on parsed `R$`/`%` tokens and resolves one payment
 modality per sentence, so it is a deterministic backstop for well-formed monetary claims,
