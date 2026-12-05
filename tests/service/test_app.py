@@ -1,13 +1,15 @@
 """Smoke do endpoint /reason (camada HTTP stateless, stub Fase 0)."""
+import asyncio
 import base64
 import hashlib
 import hmac
 import json
 import uuid
 
+import httpx
 from fastapi.testclient import TestClient
 
-from commercial_reasoner.service.app import app
+from commercial_reasoner.service.app import MAX_REASON_BYTES, app
 
 
 def _client(monkeypatch, secret="s3cr3t"):
@@ -179,3 +181,42 @@ def test_corpo_assinado_valido_acima_de_16_kib_retorna_413(monkeypatch):
     payload["history"] = [{"role": "user", "text": "ç" * 1000}] * 5
     assert len(json.dumps(payload, ensure_ascii=False).encode("utf-8")) > 16 * 1024
     assert _post(client, payload).status_code == 413
+
+
+def test_ingresso_interrompe_stream_acima_do_limite_sem_criar_callback(monkeypatch):
+    import commercial_reasoner.service.app as appmod
+
+    monkeypatch.setenv("LATE_ENGINE_INGRESS_SECRETS", "test-ingress")
+    monkeypatch.setenv("LATE_WEBHOOK_SECRET", "test-callback")
+    monkeypatch.setenv("COMMERCIAL_REASONER_LLM", "stub")
+    deliveries = []
+
+    async def capture(raw, signature):
+        deliveries.append(raw)
+
+    monkeypatch.setattr(appmod, "_deliver", capture)
+    payload = _payload()
+    payload["playbook"] = ""
+    raw = json.dumps(payload).encode().ljust(MAX_REASON_BYTES)
+    signature = base64.b64encode(hmac.digest(b"test-ingress", raw, "sha256")).decode()
+
+    async def at_limit():
+        yield raw[:256]
+        yield raw[256:]
+
+    async def over_limit():
+        yield raw
+        yield b" "
+        raise AssertionError("o corpo restante foi consumido depois do limite")
+
+    async def request_bodies():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            headers = {"Webhook-Signature": signature}
+            accepted = await client.post("/reason", content=at_limit(), headers=headers)
+            rejected = await client.post("/reason", content=over_limit(), headers=headers)
+        return accepted, rejected
+
+    accepted, rejected = asyncio.run(request_bodies())
+    assert accepted.status_code == 202
+    assert rejected.status_code == 413
+    assert len(deliveries) == 1
