@@ -28,6 +28,8 @@ from .contract import (
 # envelope. So o texto/tecnica/estagio; o gate e o envelope sao deste modulo.
 GenerateFn = Callable[[ReasonRequest], "GeneratedTurn"]
 
+_ESCALATION_TEXT = "Vou encaminhar para a equipe."
+
 
 class GeneratedTurn(dict):
     """Contrato do gerador: response_text (obrig.) + technique/outcome/rapport/
@@ -62,8 +64,10 @@ def reason(req: ReasonRequest, generate: GenerateFn = _stub_generate) -> Respons
     canonical = canonical_from_mapping(req.grounded_facts.model_dump())
     verdict = check_response(response_text, canonical)
     if verdict.decision == "block":
-        # Valor financeiro nao confere -> escala; o LATE nao auto-envia.
         outcome = Outcome.ESCALATE
+    if outcome == Outcome.ESCALATE:
+        # O envelope exige texto nao vazio, mas a fala recusada nao pode sair da engine.
+        response_text = _ESCALATION_TEXT
 
     bant = (
         gen["bant"]

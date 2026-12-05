@@ -7,6 +7,7 @@ import json
 import uuid
 
 import httpx
+import pytest
 from fastapi.testclient import TestClient
 
 from commercial_reasoner.service.app import MAX_REASON_BYTES, app
@@ -220,3 +221,35 @@ def test_ingresso_interrompe_stream_acima_do_limite_sem_criar_callback(monkeypat
     assert accepted.status_code == 202
     assert rejected.status_code == 413
     assert len(deliveries) == 1
+
+
+@pytest.mark.parametrize(
+    ("generated", "outcome", "expected_text"),
+    [
+        ({"response_text": "Consigo por R$ 789."}, "escalate", "Vou encaminhar para a equipe."),
+        ({"response_text": "", "outcome": "escalate"}, "escalate", "Vou encaminhar para a equipe."),
+        ({"response_text": "Texto do modelo.", "outcome": "escalate"}, "escalate", "Vou encaminhar para a equipe."),
+        ({"response_text": "Qual curso você procura?"}, "continue", "Qual curso você procura?"),
+        ({"response_text": "Obrigada!", "outcome": "close"}, "close", "Obrigada!"),
+    ],
+)
+def test_webhook_preserva_somente_texto_despachavel(monkeypatch, generated, outcome, expected_text):
+    import commercial_reasoner.service.app as appmod
+    from commercial_reasoner.service.contract import sign
+
+    client, callback_secret = _client(monkeypatch)
+    captured = []
+
+    async def capture(raw, signature):
+        captured.append((raw, signature))
+
+    monkeypatch.setattr(appmod, "_deliver", capture)
+    monkeypatch.setattr(appmod, "_generator", lambda: lambda _req: generated)
+    response = _post(client, _payload())
+    assert response.status_code == 202
+    [(raw, signature)] = captured
+    body = json.loads(raw)
+    assert signature == sign(raw, callback_secret)
+    assert body["response_text"] == expected_text
+    assert body["outcome"] == outcome
+    assert body["event_id"] == response.json()["event_id"]

@@ -257,6 +257,29 @@ def test_llm_generate_429_persistente_escala(monkeypatch):
     assert turn["outcome"] is Outcome.ESCALATE
 
 
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"resposta invalida",
+        b'{"choices":[]}',
+        b'{"choices":[{}]}',
+        b'{"choices":[{"message":{"content":null}}]}',
+    ],
+)
+def test_llm_generate_2xx_malformado_escala_sem_repetir(monkeypatch, content):
+    monkeypatch.setenv("LLM_API_KEY", "k")
+    calls = []
+
+    def fake_post(url, **kwargs):
+        calls.append(url)
+        return _L.httpx.Response(200, content=content, request=_L.httpx.Request("POST", url))
+
+    monkeypatch.setattr(_L.httpx, "post", fake_post)
+    turn = _L.llm_generate(_req())
+    assert turn == {"response_text": "", "outcome": Outcome.ESCALATE}
+    assert len(calls) == 1
+
+
 def test_llm_generate_4xx_escala_sem_repetir(monkeypatch):
     monkeypatch.setenv("LLM_API_KEY", "k")
     monkeypatch.setattr(_L.time, "sleep", lambda *_: None)

@@ -81,7 +81,7 @@ domínio = envelope rejeitado por inteiro + escalonamento humano (não é "categ
 | `event_id` | string | sim | **globalmente único e PREFIXADO** `commercial-reasoner:<uuid>` (ver §4) |
 | `timestamp` | string ISO-8601 | sim | assinado no HMAC; janela de replay do LATE = 5 min |
 | `correlation_token` | string | sim | **echo** exato do token do request (§2) |
-| `response_text` | string | sim | texto a enviar ao cliente |
+| `response_text` | string não vazia | sim | texto a enviar em `continue` ou `close`; mensagem neutra de handoff em `escalate` |
 | `technique` | string (enum) | sim | `VOSS`\|`CHALLENGER`\|`CIALDINI`\|`SPIN` |
 | `rapport` | objeto/número/`null` | sim (campo presente) | hoje: **echo** de `req.rapport` (lógica de atualização planejada, ainda não implementada); `null` é válido (sem rapport) |
 | `stage` | string livre | sim | **echo** de `req.stage`; a engine não valida contra FSM - o LATE valida por IGUALDADE com o stage enviado |
@@ -91,6 +91,11 @@ domínio = envelope rejeitado por inteiro + escalonamento humano (não é "categ
 
 Grafia, obrigatoriedade, tipo e domínio de **cada** campo têm de ser fixados contra o envelope real
 (a validação estrita do LATE rejeita o que divergir).
+
+Em `escalate`, o consumidor encaminha a conversa à equipe humana sem enviar o
+`response_text`. O desfecho vale também para callbacks de uma versão anterior
+que contenham a resposta original. A engine emite a mensagem neutra após o gate,
+inclusive se a geração falhou sem produzir texto utilizável.
 
 > **Medido (`contract.py::ResponseEnvelope`):** a engine implementa o schema de forma mais PERMISSIVA
 > que o ideal - `stage` string livre (echo), `rapport`/`bant`/`commitment_category` nullable e sempre
