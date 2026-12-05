@@ -3,6 +3,7 @@
 O teste de integracao real so roda com LLM_INTEGRATION=1 (nunca no CI, mesmo
 que uma chave vaze no ambiente) - evita chamada paga/rate-limit no pipeline.
 """
+import asyncio
 import os
 import uuid
 
@@ -235,14 +236,14 @@ def _resp(status, content='{"response_text": "oi", "outcome": "continue"}'):
 
 def test_llm_generate_retry_em_429_depois_sucesso(monkeypatch):
     monkeypatch.setenv("LLM_API_KEY", "k")
-    monkeypatch.setattr(_L.time, "sleep", lambda *_: None)
+    monkeypatch.setattr(_L, "_BACKOFF_SECONDS", (0, 0, 0))
     calls = {"n": 0}
 
-    def fake_post(url, **kw):
+    async def fake_post(self, url, **kw):
         calls["n"] += 1
         return _resp(429) if calls["n"] < 3 else _resp(200)
 
-    monkeypatch.setattr(_L.httpx, "post", fake_post)
+    monkeypatch.setattr(_L.httpx.AsyncClient, "post", fake_post)
     turn = _L.llm_generate(_req())
     assert turn["response_text"] == "oi"
     assert calls["n"] == 3  # 2 falhas + 1 sucesso
@@ -250,11 +251,31 @@ def test_llm_generate_retry_em_429_depois_sucesso(monkeypatch):
 
 def test_llm_generate_429_persistente_escala(monkeypatch):
     monkeypatch.setenv("LLM_API_KEY", "k")
-    monkeypatch.setattr(_L.time, "sleep", lambda *_: None)
-    monkeypatch.setattr(_L.httpx, "post", lambda url, **kw: _resp(429))
+    monkeypatch.setattr(_L, "_BACKOFF_SECONDS", (0, 0, 0))
+    async def fake_post(self, url, **kwargs):
+        return _resp(429)
+
+    monkeypatch.setattr(_L.httpx.AsyncClient, "post", fake_post)
     turn = _L.llm_generate(_req())
     assert turn["response_text"] == ""
     assert turn["outcome"] is Outcome.ESCALATE
+
+
+def test_llm_generate_cancela_leitura_pendente_ao_esgotar_prazo_total(monkeypatch):
+    monkeypatch.setenv("LLM_API_KEY", "k")
+    monkeypatch.setattr(_L, "LLM_TIMEOUT_SECONDS", 0)
+    attempts = []
+
+    async def slow_post(self, url, **kwargs):
+        attempts.append("iniciada")
+        try:
+            await asyncio.Event().wait()
+        finally:
+            attempts.append("cancelada")
+
+    monkeypatch.setattr(_L.httpx.AsyncClient, "post", slow_post)
+    assert _L.llm_generate(_req()) == {"response_text": "", "outcome": Outcome.ESCALATE}
+    assert attempts == ["iniciada", "cancelada"]
 
 
 @pytest.mark.parametrize(
@@ -270,11 +291,11 @@ def test_llm_generate_2xx_malformado_escala_sem_repetir(monkeypatch, content):
     monkeypatch.setenv("LLM_API_KEY", "k")
     calls = []
 
-    def fake_post(url, **kwargs):
+    async def fake_post(self, url, **kwargs):
         calls.append(url)
         return _L.httpx.Response(200, content=content, request=_L.httpx.Request("POST", url))
 
-    monkeypatch.setattr(_L.httpx, "post", fake_post)
+    monkeypatch.setattr(_L.httpx.AsyncClient, "post", fake_post)
     turn = _L.llm_generate(_req())
     assert turn == {"response_text": "", "outcome": Outcome.ESCALATE}
     assert len(calls) == 1
@@ -282,14 +303,14 @@ def test_llm_generate_2xx_malformado_escala_sem_repetir(monkeypatch, content):
 
 def test_llm_generate_4xx_escala_sem_repetir(monkeypatch):
     monkeypatch.setenv("LLM_API_KEY", "k")
-    monkeypatch.setattr(_L.time, "sleep", lambda *_: None)
+    monkeypatch.setattr(_L, "_BACKOFF_SECONDS", (0, 0, 0))
     calls = {"n": 0}
 
-    def fake_post(url, **kw):
+    async def fake_post(self, url, **kw):
         calls["n"] += 1
         return _resp(401)
 
-    monkeypatch.setattr(_L.httpx, "post", fake_post)
+    monkeypatch.setattr(_L.httpx.AsyncClient, "post", fake_post)
     # em background, um raise trava a run do LATE -> 4xx escala em vez de levantar.
     turn = _L.llm_generate(_req())
     assert turn["outcome"] is Outcome.ESCALATE
@@ -299,14 +320,14 @@ def test_llm_generate_4xx_escala_sem_repetir(monkeypatch):
 def test_llm_generate_5xx_fora_do_allowlist_antigo_faz_retry(monkeypatch):
     # 520 (Cloudflare) estava fora do {429,500,502,503,504} antigo (achado Codex).
     monkeypatch.setenv("LLM_API_KEY", "k")
-    monkeypatch.setattr(_L.time, "sleep", lambda *_: None)
+    monkeypatch.setattr(_L, "_BACKOFF_SECONDS", (0, 0, 0))
     calls = {"n": 0}
 
-    def fake_post(url, **kw):
+    async def fake_post(self, url, **kw):
         calls["n"] += 1
         return _resp(520) if calls["n"] < 2 else _resp(200)
 
-    monkeypatch.setattr(_L.httpx, "post", fake_post)
+    monkeypatch.setattr(_L.httpx.AsyncClient, "post", fake_post)
     turn = _L.llm_generate(_req())
     assert turn["response_text"] == "oi"
     assert calls["n"] == 2  # 520 e transitorio -> repetiu
