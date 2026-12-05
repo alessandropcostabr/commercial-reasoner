@@ -68,7 +68,7 @@ def _ingress_secrets() -> tuple[str, ...]:
     return secrets
 
 
-def _verify_ingress_signature(request: Request, raw: bytes) -> None:
+def _verify_ingress_signature(request: Request, raw: bytearray) -> None:
     values = request.headers.getlist("webhook-signature")
     if len(values) != 1:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="assinatura ausente ou duplicada")
@@ -105,9 +105,11 @@ async def _process(req: ReasonRequest, secret: str) -> None:
 
 @app.post("/reason", status_code=status.HTTP_202_ACCEPTED)
 async def reason(request: Request, background: BackgroundTasks):
-    raw = await request.body()
-    if len(raw) > MAX_REASON_BYTES:
-        raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="corpo excede limite")
+    raw = bytearray()
+    async for chunk in request.stream():
+        if len(raw) + len(chunk) > MAX_REASON_BYTES:
+            raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="corpo excede limite")
+        raw.extend(chunk)
     _verify_ingress_signature(request, raw)
     try:
         req = ReasonRequest.model_validate_json(raw)
