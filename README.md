@@ -1,80 +1,73 @@
 # Commercial Reasoner
 
-An AI sales reasoning system for lead qualification, verified business information and
-goal-directed conversations across messaging channels.
+A Python reasoning engine for lead qualification and sales conversations. It
+uses the conversation stage, verified business facts, and a playbook to guide
+the model. The integrating application owns message delivery.
 
-## What it is
+## HTTP service
 
-Commercial Reasoner is a conversational agent that qualifies leads, negotiates, and drives
-conversations toward a close — using established sales frameworks (SPIN, Challenger,
-Cialdini, Voss) instead of a single fixed script. It decides *which* technique to apply
-and *when*, based on the lead's stage in the conversation and how much rapport has been
-established.
+1. A caller such as LATE sends a signed `POST /reason` with the current message,
+   a correlation token, and any verified facts or playbook for that conversation.
+2. The service returns `202 Accepted` and generates a reply in the background.
+3. After applying the financial gate, the engine sends a signed callback. LATE
+   correlates it with the conversation, handles any approval or handoff, and
+   controls delivery.
 
-## Grounding: numbers are never invented
+In LLM mode, the engine uses an OpenAI-compatible API. The default provider URL
+points to [OpenRouter](https://openrouter.ai). Set `COMMERCIAL_REASONER_LLM=llm`
+and provide `LLM_API_KEY` to use this mode. The default stub lets callers test
+the contract without a model call.
 
-The design principle is that the reasoner may apply sales technique freely but must never
-invent a business fact: it should state a price, availability, or date only when that fact
-was provided as verified context (`grounded_facts`) for the conversation.
+The HTTP engine is stateless. The caller owns conversation state, the verified
+business facts, and durable processing of callbacks. The engine accepts bounded
+history as conversational context. The Python memory package contains structured
+extraction and audit primitives for applications that need them.
 
-This principle is carried at two levels of different strength:
+See the [HTTP contract](./API_CONTRACT_LATE.md) for request fields, signing,
+timeouts, and callback delivery semantics.
 
-- **Prompt-level grounding (all fact types).** The persona/skill layer instructs the model
-  not to assert unverified facts of any kind. This is an LLM instruction, not a hard
-  guarantee.
-- **Deterministic gate (monetary values and percentages only).** On the `/reason` service
-  path (the path LATE integrates with, see `API_CONTRACT_LATE.md`), a deterministic,
-  LLM-free gate (`src/commercial_reasoner/memory/gate.py` + `numeric_guard.py`) scans every
-  reply produced through `/reason` before it goes out and hard-blocks bad numbers. It
-  matches only `R$` amounts and `%` tokens; non-numeric claims (dates, availability, free
-  text) are not gate-enforced, and replies not routed through `/reason` (e.g. a gateway
-  wired straight to Telegram) are not covered.
+## Business facts and safeguards
 
-What the numeric scan does:
+- The prompt tells the model to use the verified facts supplied by the caller.
+  The playbook guides the sales approach.
+- The deterministic gate checks supported `R$` and percentage formats against
+  `grounded_facts`. It also checks installment arithmetic when the required
+  totals are present.
+- A blocked reply becomes an `escalate` callback with neutral text. The
+  integrating application can hand off the conversation without sending the
+  rejected reply.
+- Dates, availability, free-text claims, and the association between a price
+  and a specific product require separate validation by the integrating
+  application. The financial gate validates values and payment modalities.
 
-- Every well-formed `R$` amount and `%` in the reply is matched with regex against the
-  `grounded_facts` sent for that conversation; an amount that isn't in the table is blocked.
-- Installment plans get an **arithmetic check**, not just a lookup: **when the family
-  total is present** in the grounded facts, `(total - down payment) / installment value`
-  is derived and compared against the number of installments the reply claims. For legacy
-  facts that carry only the installment value and no total, the amount is still matched but
-  the count is not arithmetically enforced.
-- **Wrong or invented numbers fail closed.** An amount not present in the grounded facts is
-  blocked; an amount that exists but is asserted for the wrong modality (e.g. "à vista R$
-  1.200" when cash is R$ 1.000) is blocked. A correct amount stated without a specific
-  modality is allowed (it's a valid figure). The gate reasons over payment modalities, not
-  product identity.
-- On a block, the engine sets `outcome` to `escalate` and replaces the generated
-  text with a neutral handoff message. The integrator uses the outcome to transfer
-  the conversation to a human without sending the callback text.
+## Experimental gateway and memory stacks
 
-Scope of the numeric gate: it operates on parsed `R$`/`%` tokens and resolves one payment
-modality per sentence, so it is a deterministic backstop for well-formed monetary claims,
-not a formal proof. Unusual numeric formats (e.g. signed values) or a single sentence mixing
-several modality hints can fall outside its checks; prompt-level grounding remains the first
-line for those cases.
+[Hermes](https://github.com/NousResearch/hermes-agent) is an optional
+conversational gateway used by the persona and skill experiments in
+[`hermes-alma/`](./hermes-alma/). The repository also contains separate
+deployment examples that explore [claude-mem](https://github.com/thedotmack/claude-mem)
+in [`docker/`](./docker/) and [Honcho](https://github.com/plastic-labs/honcho)
+in [`docker-honcho-distribuido/`](./docker-honcho-distribuido/).
 
-## How it works
+The HTTP integration runs with LATE as the caller and uses neither
+experimental stack. The examples use fictional business data.
 
-- **Gateway:** [Hermes](https://github.com/NousResearch/hermes-agent) handles the
-  conversational surface (message routing, session lifecycle).
-- **Reasoning:** an LLM (via [OpenRouter](https://openrouter.ai)) drives the conversation,
-  conditioned by a persona/playbook prompt layer rather than fine-tuned weights.
-- **Memory:** conversation history and per-contact context need a primary store, and that
-  choice hasn't been made yet. Two candidates run side by side today,
-  [claude-mem](https://github.com/thedotmack/claude-mem) (`docker/`) and, experimentally,
-  [Honcho](https://github.com/plastic-labs/honcho) (`docker-honcho-distribuido/`), each
-  its own full Postgres+cache stack. This is a **pending decision, not a dual-backend
-  feature**: one has to be picked as primary before this scales further, to avoid running
-  two databases for the same job.
+## Local development
 
-## Status
+Run the test suite with [uv](https://docs.astral.sh/uv/):
 
-This repository holds the current persona/skill prompt layer (`hermes-alma/`) and two
-deployment stacks (`docker/`, `docker-honcho-distribuido/`) reflecting the memory decision
-above. Facts referenced in the example prompts (school name, pricing, address) are
-fictional placeholders illustrating the grounding pattern, not real business data.
+```sh
+uv run --locked --extra service pytest -q
+```
+
+To start the local HTTP service, set `LATE_ENGINE_INGRESS_SECRET` in your
+environment. Set `LATE_WEBHOOK_URL` and a separate `LATE_WEBHOOK_SECRET`
+to exercise callbacks. Then run:
+
+```sh
+uv run --locked --extra service uvicorn commercial_reasoner.service.app:app --host 127.0.0.1
+```
 
 ## License
 
-MIT — see [LICENSE](./LICENSE).
+[MIT](./LICENSE)

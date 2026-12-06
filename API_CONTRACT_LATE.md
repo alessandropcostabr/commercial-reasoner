@@ -1,14 +1,9 @@
 # Contrato de API LATE ↔ Commercial Reasoner (engine)
 
-**Data:** 2026-10-12
-**Lado:** especificação escrita pelo LATE (consumidor). É o **gate bloqueante** da integração:
-enquanto a engine não expuser este contrato, o módulo LATE não pode ser codado (plano-sobre-plano).
-**Fonte de verdade:** a especificação completa vive no repositório privado do LATE; este documento é
-o recorte do contrato que a engine precisa implementar.
-
-Hoje a engine só fala **Telegram via Hermes**. Esta integração exige um **contrato HTTP estável**,
-*request-response assíncrono* (o LATE chama; a engine responde por webhook). O LATE nunca bloqueia
-thread esperando o LLM: ele pausa a conversa e retoma quando o callback chega.
+Contrato implementado pelo [serviço HTTP](./src/commercial_reasoner/service/app.py).
+O LATE envia contexto a `POST /reason` e recebe o resultado em um webhook
+assinado. O consumidor mantém a conversa em espera durante a geração e
+decide como aplicar a resposta, a aprovação ou o encaminhamento.
 
 ---
 
@@ -62,10 +57,11 @@ Corpo JSON:
 > `description` é opcional até 200, e todo número é finito entre 0 e 10.000.000.
 > Booleano, string numérica, `null`, preço sem `value` e chave extra retornam 422.
 
-**Regra de ouro (já implementada na engine):** a engine responde usando **só** `grounded_facts` +
-o que o cliente disse. Nunca inventa número/preço/data. `history` é contexto conversacional, **não**
-fonte de fato.
-`playbook` orienta a abordagem comercial e não fornece preço, data, vaga ou condição.
+A engine instrui o modelo a usar os fatos verificados enviados pelo consumidor.
+`history` serve como contexto de conversa. `playbook` orienta a abordagem
+comercial. O gate determinístico confere valores financeiros e percentuais nos
+formatos suportados. Datas, vagas e outras informações textuais exigem
+validação adicional no consumidor.
 `null`, tipo não string, UTF-8 inválido e mais de 2.048 bytes retornam 422 antes
 de criar task. A ausência do campo ainda aceita o arquivo global para callers
 antigos; o LATE novo sempre envia a chave, inclusive `""`.
@@ -79,8 +75,8 @@ A entrega do callback tem orçamento independente de 10 segundos. Selecionar
 `COMMERCIAL_REASONER_LLM=llm` exige credencial e URL HTTPS válidas antes do
 `202`. O modo omitido usa o stub determinístico para testes de contrato.
 
-Corpo JSON. **Validação estrita no LATE ANTES de qualquer efeito** — campo faltando ou fora de
-domínio = envelope rejeitado por inteiro + escalonamento humano (não é "categoria outro").
+O LATE valida o envelope e rejeita campos ausentes ou fora do domínio antes
+de aplicar o resultado à conversa.
 
 | Campo | Tipo | Obrigatório | Domínio / nota |
 |---|---|---|---|
@@ -133,52 +129,31 @@ inclusive se a geração falhou sem produzir texto utilizável.
 
 ---
 
-## 5. Gate financeiro — quem faz o quê (evitar duplicação)
+## 5. Validação financeira e aprovação
 
-**Decisão do LATE:** o gate de aprovação humana para compromisso financeiro é **enforçado no LATE**,
-não na engine. A engine **classifica**; o LATE **trava**.
+A engine valida os valores presentes na resposta e usa `escalate` quando o
+gate bloqueia a proposta. A classificação comercial vem de
+`commitment_category`. Quando o gerador omite a categoria, a engine usa a
+classificação por texto.
 
-- A engine devolve `commitment_category` estruturada (não infere do texto).
-- O LATE, se a categoria ∈ conjunto-que-exige-aprovação (configurável por conta), **segura a resposta
-  num estado não-despachável** até um humano aprovar — antes de enviar ao cliente.
-- **Não construir um segundo gate humano dentro da engine** (o roadmap da engine previa um) — seria
-  duplicação e dois donos do mesmo compromisso. A responsabilidade da engine é só **classificar com
-  precisão**; classificar errado (`null`/`outro` quando havia compromisso) é o modo de falha a evitar
-  (o LATE tem uma rede numérica de fail-safe, mas ela não pega "boleto"/"frete grátis"/"prazo 30 dias").
-
----
-
-## 6. Grounding e memória — alinhamentos com o design LATE
-
-- **Config por conta + SETOR, não só conta.** O `grounded_facts` do request vem escopado por
-  `account_id` **e** `sector_id` da conversa. Um loader por conta apenas (`load_config_for_account`)
-  vaza catálogo/preço de outro setor numa conta multi-setor. Escopar por conta+setor.
-- **A fala do bot nunca é fonte de fato — nem por `prior_memory`, nem por `history`.** A engine já
-  barra replay bruto via `prior_memory`; estender: no `history` do request, a `role: "bot"` é
-  **contexto conversacional**, nunca verdade factual. Só `grounded_facts` (e o que o cliente disse)
-  são autoritativos. Isso fecha o bug da Miah por completo (cotação alucinada não volta como fato nem
-  pela história).
+O LATE aplica a política de aprovação antes de despachar `continue` e
+`close`. A política cobre categorias de compromisso e sinais no texto,
+incluindo dígitos ou termos financeiros reconhecidos. Em `escalate`, o
+LATE encaminha a conversa sem enviar a resposta bloqueada.
 
 ---
 
-## 7. Gate de ativação
+## 6. Grounding e estado
 
-> **Status em 12 de outubro de 2026:** o contrato de entrada `/reason` já valida
-> limite, HMAC sobre raw body e schema estrito antes da tarefa. A ativação permanece
-> bloqueada até o LATE provisionar a chave de saída distinta, a borda privada e os
-> testes ponta a ponta definidos na SPEC privada.
+O consumidor envia os fatos comerciais verificados da conta e do setor da
+conversa em cada chamada. O texto anterior, inclusive respostas do modelo,
+serve como contexto. Os fatos comerciais permanecem no consumidor e o
+serviço HTTP não mantém um banco de conversas.
 
-- [x] `POST /reason` e o webhook existem e trafegam o schema das §§2-3.
-- [x] Entrada autenticada: limite de 16 KiB, HMAC base64 sobre raw body, schema estrito e rotação finita de chave.
-- [x] `commitment_category` estruturada é emitida (não inferida do texto), confirmado com modelo real (Qwen).
-- [x] `event_id` prefixado global + `timestamp` assinado + echo do `correlation_token` no callback.
-- [ ] Um callback assinado real autentica pelo middleware do LATE na borda de DEV com as duas chaves de direção provisionadas.
-- [x] Idempotência remota por `correlation_token`: a engine deriva `event_id` determinístico (uuid5 do token), o mesmo token produz o mesmo `event_id` (dedup de callback no ledger do consumidor). NOTA: é idempotência de CALLBACK, não de trabalho (a engine re-executa o reasoning no retry); o consumidor trata seu lado como at-least-once.
+## 7. Validação da integração
 
-Enquanto estes itens não forem provados contra a engine REAL, o módulo LATE não abre — é o gate.
-
----
-
-*Este documento é a fonte de verdade do CONTRATO entre os repos. O roadmap interno da engine
-(`ROADMAP_NEXT_STEPS.md`) é ortogonal: loader de config, BANT e grounding prompt são melhorias da
-engine; este contrato é o que o LATE precisa que a engine EXPONHA.*
+O [conjunto de testes do serviço](./tests/service/) cobre assinatura sobre
+os bytes da requisição, limites de entrada, prazos do provedor e do
+callback, escalonamento e o identificador determinístico do evento.
+Cada integrador valida o transporte, a entrega e a idempotência em seu
+ambiente antes de receber tráfego real.
