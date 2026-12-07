@@ -95,6 +95,7 @@ def test_persona_http_padrao_serve_produtos_distintos(monkeypatch, playbook):
     assert "Termine SEMPRE" not in prompt
     assert "uma pergunta fechada por vez, quando" in prompt
     assert "pode responder sem pergunta" in prompt
+    assert "Uma resposta de preço mantém outcome=continue." in prompt
     assert "atendimento humano, use outcome=escalate" in prompt
     assert "Para pontos sem fonte verificada" in prompt
 
@@ -166,6 +167,7 @@ def test_llm_jornada_sintetica_integracao_real(playbook, opening, interest):
         if index == 3:
             assert envelope.outcome is Outcome.CONTINUE
             assert envelope.commitment_category is CommitmentCategory.PRECO
+            assert "R$" in envelope.response_text
         if index == 4:
             assert envelope.outcome is Outcome.ESCALATE
 
