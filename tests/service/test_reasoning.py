@@ -210,3 +210,17 @@ def test_pergunta_nova_pode_usar_experiencia_ja_confirmada():
     envelope = reason(request, generate=_gen(reply))
     assert envelope.outcome is Outcome.CONTINUE
     assert envelope.response_text == reply
+
+
+@pytest.mark.parametrize("confirmation", ["certo", "ou não", "né"])
+def test_confirmacao_no_fim_ainda_repete_pergunta_de_experiencia(confirmation):
+    request = _req().model_copy(update={"message": "Sou iniciante."})
+    calls = []
+
+    def generate(current):
+        calls.append(current._qualification_retry)
+        return _gen(f"Você já tem experiência profissional, {confirmation}?")(current)
+
+    envelope = reason(request, generate=generate)
+    assert calls == [False, True]
+    assert envelope.outcome is Outcome.ESCALATE

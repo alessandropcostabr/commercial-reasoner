@@ -27,6 +27,7 @@ _EXPERIENCE_QUESTION = re.compile(
     r"|(?:e|se considera) iniciante)\b"
 )
 _SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+|\n+")
+_CONFIRMATION_TAG = re.compile(r",\s*(?:certo|correto|confere|ne|nao e|ou nao)\s*\?$")
 
 
 def experience_in(rapport: RapportT) -> Experience | None:
@@ -62,9 +63,10 @@ def with_experience(rapport: RapportT, experience: Experience) -> RapportT:
 
 
 def asks_known_experience(reply: str) -> bool:
-    return any(
-        part.endswith("?") and _EXPERIENCE_QUESTION.match(
-            re.split(r"[:,]", _plain(part))[-1].strip()
-        )
-        for part in _SENTENCE_BREAK.split(reply.strip())
-    )
+    for sentence in _SENTENCE_BREAK.split(reply.strip()):
+        if not sentence.endswith("?"):
+            continue
+        question = _CONFIRMATION_TAG.sub("?", _plain(sentence))
+        if _EXPERIENCE_QUESTION.match(re.split(r"[:,]", question)[-1].strip()):
+            return True
+    return False
