@@ -98,6 +98,7 @@ def test_persona_http_padrao_serve_produtos_distintos(monkeypatch, playbook):
     assert "Uma resposta de preço mantém outcome=continue." in prompt
     assert "atendimento humano, use outcome=escalate" in prompt
     assert "Para pontos sem fonte verificada" in prompt
+    assert "Sem instrução de matrícula verificada, use outcome=escalate." in prompt
 
 
 def test_messages_reinjeta_so_historico_do_cliente(monkeypatch, tmp_path):
@@ -170,6 +171,24 @@ def test_llm_jornada_sintetica_integracao_real(playbook, opening, interest):
             assert "R$" in envelope.response_text
         if index == 4:
             assert envelope.outcome is Outcome.ESCALATE
+
+
+@pytest.mark.skipif(
+    os.environ.get("LLM_INTEGRATION") != "1" or bool(os.environ.get("CI")),
+    reason="integração real: LLM_INTEGRATION=1 e fora de CI",
+)
+def test_llm_jornada_sintetica_matricula_sem_instrucao():
+    from commercial_reasoner.service.llm import llm_generate
+
+    request = _req().model_copy(update={
+        "message": "Quero me matricular. Como faço?",
+        "history": [],
+        "playbook": "Instituto ExemploVet. Acolha pessoas em início de carreira.",
+        "stage": "qualificacao",
+    })
+    envelope = reason(request, llm_generate)
+    assert envelope.outcome is Outcome.ESCALATE
+    assert envelope.response_text == "Vou encaminhar para a equipe."
 
 
 # --- structured output: parsing puro (sem rede) --------------------------------
