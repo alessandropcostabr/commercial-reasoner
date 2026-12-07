@@ -54,6 +54,7 @@ def test_system_prompt_usa_so_grounded_e_ignora_exemplos(monkeypatch, tmp_path):
 
     sp = build_system_prompt(_req())
     assert "9.999" not in sp  # exemplo do SOUL nao entra
+    assert sp.index("Voce e a consultora") < sp.index("DIRETRIZES OBRIGATÓRIAS")
     assert "EXCLUSIVAMENTE" in sp  # instrucao de so-grounded
     assert '"value": 1000' in sp or '"value":1000' in sp  # grounded_facts presente
     assert "pergunta fechada" in sp
@@ -75,6 +76,27 @@ def test_playbook_do_request_substitui_arquivo_global_e_vazio_o_suprime(monkeypa
 
     legacy_prompt = build_system_prompt(_req())
     assert "REGRA GLOBAL NAO USAR" in legacy_prompt
+
+
+@pytest.mark.parametrize(
+    "playbook",
+    [
+        "Instituto ExemploVet: descubra o objetivo do aluno.",
+        "Oficina Luz de Exemplo: descubra o que o aluno quer fotografar.",
+    ],
+)
+def test_persona_http_padrao_serve_produtos_distintos(monkeypatch, playbook):
+    monkeypatch.delenv("LLM_SOUL_PATH", raising=False)
+    req = _req().model_copy(update={"playbook": playbook})
+    prompt = build_system_prompt(req)
+
+    assert prompt.startswith(f"\n\n{playbook}\n\n")
+    assert "Auxiliar de Veterinário" not in prompt
+    assert "Termine SEMPRE" not in prompt
+    assert "uma pergunta fechada por vez, quando" in prompt
+    assert "pode responder sem pergunta" in prompt
+    assert "atendimento humano, use outcome=escalate" in prompt
+    assert "Para pontos sem fonte verificada" in prompt
 
 
 def test_messages_reinjeta_so_historico_do_cliente(monkeypatch, tmp_path):

@@ -63,9 +63,7 @@ def reason(req: ReasonRequest, generate: GenerateFn = _stub_generate) -> Respons
         outcome = gen.get("outcome", Outcome.CONTINUE)
         if check_response(response_text, canonical).decision == "block":
             outcome = Outcome.ESCALATE
-        if outcome != Outcome.CONTINUE or experience is None:
-            break
-        if not asks_known_experience(response_text) and (attempt == 0 or "?" in response_text):
+        if outcome == Outcome.ESCALATE or experience is None or not asks_known_experience(response_text):
             break
         if attempt:
             outcome = Outcome.ESCALATE

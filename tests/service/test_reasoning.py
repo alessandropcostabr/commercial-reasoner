@@ -146,6 +146,30 @@ def test_qualificacao_confirmada_avanca_e_nao_volta_a_perguntar_experiencia():
     assert repeats_again.response_text == "Vou encaminhar para a equipe."
 
 
+@pytest.mark.parametrize("outcome", [Outcome.CONTINUE, Outcome.CLOSE])
+def test_correcao_da_pergunta_repetida_pode_responder_diretamente(outcome):
+    request = _req().model_copy(update={
+        "message": "Qual é o valor à vista?",
+        "rapport": {"professional_experience": "beginner"},
+    })
+    calls = []
+
+    def generate(current):
+        calls.append(current._qualification_retry)
+        text = (
+            "À vista fica R$ 1.000."
+            if current._qualification_retry
+            else "Você já tem experiência profissional?"
+        )
+        return GeneratedTurn(response_text=text, outcome=outcome)
+
+    envelope = reason(request, generate=generate)
+    assert calls == [False, True]
+    assert envelope.outcome is outcome
+    assert envelope.response_text == "À vista fica R$ 1.000."
+    assert envelope.rapport == {"professional_experience": "beginner"}
+
+
 def test_experiencia_usa_declaracao_explicita_e_preserva_cotacao_e_pergunta_nova():
     request = _req().model_copy(update={
         "message": "Já trabalho na área.",
