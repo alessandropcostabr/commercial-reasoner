@@ -15,6 +15,7 @@ from commercial_reasoner.service.llm import (
     build_messages,
     build_system_prompt,
 )
+from commercial_reasoner.service.reasoning import reason
 
 _SOUL = """# Persona
 Voce e a consultora. Tom empatico, curto.
@@ -276,6 +277,36 @@ def test_llm_generate_cancela_leitura_pendente_ao_esgotar_prazo_total(monkeypatc
     monkeypatch.setattr(_L.httpx.AsyncClient, "post", slow_post)
     assert _L.llm_generate(_req()) == {"response_text": "", "outcome": Outcome.ESCALATE}
     assert attempts == ["iniciada", "cancelada"]
+
+
+@pytest.mark.parametrize("elapsed", [10, 225])
+def test_correcao_de_pergunta_compartilha_prazo_e_instrui_modelo(monkeypatch, elapsed):
+    monkeypatch.setenv("LLM_API_KEY", "k")
+    monkeypatch.setattr(_L, "LLM_TIMEOUT_SECONDS", 225)
+    clock = iter([100, 100 + elapsed])
+    monkeypatch.setattr(_L, "monotonic", lambda: next(clock))
+    prompts = []
+
+    async def fake_post(self, url, **kwargs):
+        prompts.append(kwargs["json"]["messages"][0]["content"])
+        if len(prompts) == 1:
+            return _resp(200, '{"response_text": "Você já tem experiência profissional?"}')
+        return _resp(200, '{"response_text": "Você prefere falar dos horários ou da formação?"}')
+
+    monkeypatch.setattr(_L.httpx.AsyncClient, "post", fake_post)
+    req = _req().model_copy(update={"message": "Sou iniciante.", "history": []})
+    result = reason(req, _L.llm_generate)
+
+    assert "Sua primeira resposta repetiu" not in prompts[0]
+    assert "_qualification_retry" not in req.model_dump()
+    assert "_provider_deadline" not in req.model_dump()
+    if elapsed < 225:
+        assert len(prompts) == 2
+        assert "Sua primeira resposta repetiu" in prompts[1]
+        assert result.response_text == "Você prefere falar dos horários ou da formação?"
+    else:
+        assert len(prompts) == 1
+        assert result.outcome is Outcome.ESCALATE
 
 
 @pytest.mark.parametrize(

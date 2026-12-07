@@ -85,7 +85,7 @@ de aplicar o resultado à conversa.
 | `correlation_token` | string | sim | **echo** exato do token do request (§2) |
 | `response_text` | string não vazia | sim | texto a enviar em `continue` ou `close`; mensagem neutra de handoff em `escalate` |
 | `technique` | string (enum) | sim | `VOSS`\|`CHALLENGER`\|`CIALDINI`\|`SPIN` |
-| `rapport` | objeto/número/`null` | sim (campo presente) | hoje: **echo** de `req.rapport` (lógica de atualização planejada, ainda não implementada); `null` é válido (sem rapport) |
+| `rapport` | objeto/número/`null` | sim (campo presente) | contexto da próxima chamada. Pode incluir `professional_experience` com `beginner` ou `experienced` quando o cliente declarou isso. |
 | `stage` | string livre | sim | **echo** de `req.stage`; a engine não valida contra FSM - o LATE valida por IGUALDADE com o stage enviado |
 | `bant` | objeto/`null` | sim (campo presente, valor nullable) | present-with-`null` quando ausente; a engine NÃO enforça a forma `{budget,authority,need,timeline}` 0-10 (dict livre) - o LATE valida a forma se precisar |
 | `commitment_category` | enum/`null` | sim (campo presente) | `null`\|`preco`\|`prazo`\|`forma_pagamento`\|`desconto`\|`frete`\|`outro` (§5) |
@@ -145,10 +145,16 @@ LATE encaminha a conversa sem enviar a resposta bloqueada.
 
 ## 6. Grounding e estado
 
-O consumidor envia os fatos comerciais verificados da conta e do setor da
-conversa em cada chamada. O texto anterior, inclusive respostas do modelo,
-serve como contexto. Os fatos comerciais permanecem no consumidor e o
-serviço HTTP não mantém um banco de conversas.
+O consumidor envia os fatos comerciais verificados em cada chamada. Quando
+envia `history`, o prompt usa apenas as mensagens anteriores do cliente.
+O serviço HTTP não mantém um banco de conversas.
+
+A engine extrai `professional_experience` de declarações explícitas da
+mensagem atual e devolve somente a categoria normalizada em `rapport`. O
+consumidor pode reapresentar o `rapport` do último turno entregue. Se o
+modelo repetir a pergunta sobre experiência, a engine pede uma nova resposta
+ao modelo dentro do mesmo orçamento de tempo. A nova resposta passa pelo gate
+financeiro. A engine devolve `escalate` se o modelo não avançar.
 
 ## 7. Validação da integração
 
