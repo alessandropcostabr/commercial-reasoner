@@ -29,7 +29,8 @@ timeouts, and callback delivery semantics.
 ## Business facts and safeguards
 
 - The prompt tells the model to use the verified facts supplied by the caller.
-  The playbook guides the sales approach.
+  The playbook guides the sales approach. The HTTP service uses a generic
+  voice by default. `LLM_SOUL_PATH` can supply optional tone guidance.
 - The deterministic gate checks supported `R$` and percentage formats against
   `grounded_facts`. It also checks installment arithmetic when the required
   totals are present.
@@ -59,6 +60,10 @@ Run the test suite with [uv](https://docs.astral.sh/uv/):
 ```sh
 uv run --locked --extra service pytest -q
 ```
+
+With a configured LLM provider, run the opt-in synthetic journeys with
+`LLM_INTEGRATION=1 uv run --locked --extra service pytest -qs -k jornada_sintetica`.
+Review the printed turns for tone, relevance, and conversational progression.
 
 To start the local HTTP service, set `LATE_ENGINE_INGRESS_SECRET` in your
 environment. Set `LATE_WEBHOOK_URL` and a separate `LATE_WEBHOOK_SECRET`

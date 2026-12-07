@@ -27,6 +27,7 @@ from .qualification import (
     EXPERIENCE_KEY,
     asks_known_experience,
     experience_in,
+    requests_enrollment,
     stated_experience,
     with_experience,
 )
@@ -57,15 +58,22 @@ def reason(req: ReasonRequest, generate: GenerateFn = _stub_generate) -> Respons
         req = req.model_copy(update={"rapport": with_experience(req.rapport, experience)})
 
     canonical = canonical_from_mapping(req.grounded_facts.model_dump())
+    # O contrato atual não fornece uma ação verificada de matrícula.
+    enrollment_requested = requests_enrollment(req.message)
     for attempt in range(2):
-        gen = generate(req)
+        if enrollment_requested:
+            gen = GeneratedTurn(
+                response_text=_ESCALATION_TEXT,
+                outcome=Outcome.ESCALATE,
+                commitment_category=None,
+            )
+        else:
+            gen = generate(req)
         response_text: str = gen["response_text"]
         outcome = gen.get("outcome", Outcome.CONTINUE)
         if check_response(response_text, canonical).decision == "block":
             outcome = Outcome.ESCALATE
-        if outcome != Outcome.CONTINUE or experience is None:
-            break
-        if not asks_known_experience(response_text) and (attempt == 0 or "?" in response_text):
+        if outcome == Outcome.ESCALATE or experience is None or not asks_known_experience(response_text):
             break
         if attempt:
             outcome = Outcome.ESCALATE

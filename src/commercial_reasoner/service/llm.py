@@ -16,7 +16,7 @@ Env:
 - LLM_API_KEY   (obrig.) - valor da chave; so vai no header, NUNCA logado.
 - LLM_BASE_URL  (default https://openrouter.ai/api/v1)
 - LLM_MODEL     (default qwen/qwen3-30b-a3b-instruct-2507 - pago barato, JSON confiavel)
-- LLM_SOUL_PATH / LLM_PLAYBOOK_PATH (persona + playbook)
+- LLM_SOUL_PATH (voz HTTP opcional) / LLM_PLAYBOOK_PATH (playbook legado)
 
 Caveat de CUSTO: o default e um modelo PAGO (centavos por chamada), escolhido por
 confiabilidade de JSON (passo 4). Modelos :free existem no OpenRouter mas dao 429
@@ -77,7 +77,7 @@ def build_system_prompt(req: ReasonRequest) -> str:
 
     Testavel sem rede.
     """
-    soul = _persona_sem_exemplos(_read(os.environ.get("LLM_SOUL_PATH", "hermes-alma/SOUL.md")))
+    soul = _persona_sem_exemplos(_read(os.environ.get("LLM_SOUL_PATH")))
     # LEGACY_COMPAT_ALLOWED card=#2790 remove_by=2026-12-31: caller antigo
     # ainda omite playbook; string vazia do LATE novo suprime o arquivo global.
     playbook = req.playbook if req.playbook is not None else _read(os.environ.get("LLM_PLAYBOOK_PATH", "docs/PLAYBOOK.md"))
@@ -85,33 +85,59 @@ def build_system_prompt(req: ReasonRequest) -> str:
     rapport = json.dumps(req.rapport, ensure_ascii=False)
     retry_instruction = (
         "Sua primeira resposta repetiu a pergunta de experiência profissional. "
-        "Gere uma resposta nova, com uma pergunta fechada sobre outro ponto relevante "
-        "para o produto e o estágio atuais.\n"
+        "Gere uma resposta nova que trate o pedido atual. Se precisar esclarecer "
+        "algo, pergunte sobre outro ponto que mude o próximo passo.\n"
         if req._qualification_retry else ""
     )
     return (
         f"{soul}\n\n{playbook}\n\n"
-        "== FATOS DA CONTA (a UNICA fonte de fato) ==\n"
-        "Use EXCLUSIVAMENTE os fatos abaixo. Ignore qualquer numero, preco, data "
-        "ou exemplo que apareca no texto de persona/playbook acima - aquilo NAO e "
-        "desta conta. Se algo nao estiver aqui, diga que confirma com a equipe; "
-        "NUNCA invente numero/preco/data.\n"
+        "== DIRETRIZES OBRIGATÓRIAS DO ATENDIMENTO HTTP ==\n"
+        "Use a persona para o tom e o playbook para a abordagem do produto, "
+        "respeitando as regras a seguir. Escreva em português brasileiro, com "
+        "palavras comuns, frases curtas e tom cordial. Ajuste o detalhe à dúvida "
+        "apresentada.\n"
+        "Em um primeiro contato vago, acolha e descubra o motivo do interesse "
+        "antes de sugerir turma ou cotação. Na qualificação, retome o que a pessoa "
+        "já informou. Quando o cliente esclarecer um ponto, avance para outro "
+        "em vez de reformular o ponto respondido como pergunta. Faça uma pergunta "
+        "fechada por vez, quando a resposta mudar o próximo passo. "
+        "Quando já houver contexto suficiente, esclareça "
+        "a objeção ou proponha o próximo passo disponível.\n"
+        "Traga a cotação no fechamento ou se a pessoa perguntar diretamente "
+        "sobre preço ou pagamento. Responda a pergunta direta antes de retomar "
+        "a qualificação. Uma resposta de preço mantém outcome=continue. "
+        "Com o próximo passo claro, pode responder sem pergunta. "
+        "Só confirme uma ação comercial que tenha sido comprovadamente realizada. "
+        "Use outcome=close apenas se a pessoa encerrar a conversa ou o atendimento "
+        "estiver concluído. Quando a pessoa pedir atendimento humano, use outcome=escalate.\n"
+        "== FATOS VERIFICADOS DA OFERTA ==\n"
+        "Use EXCLUSIVAMENTE os fatos abaixo ao afirmar valores, condições ou "
+        "características da oferta. Fatos da persona, do playbook e da mensagem "
+        "do cliente não comprovam uma condição comercial. Para pontos sem fonte verificada, "
+        "diga que precisa confirmar com a equipe, sem supor uma resposta. "
+        "Ao acolher uma objeção, use o que a pessoa disse sem inventar turmas, "
+        "características ou garantias. Um preço ausente não prova que varia por turma.\n"
         f"{facts}\n\n"
-        f"Estagio da conversa: {req.stage}. Rapport: {rapport}.\n"
+        f"Estágio da conversa: {req.stage}. Rapport: {rapport}.\n"
         "Se professional_experience for beginner ou experienced, a experiência "
         "profissional já foi confirmada pelo cliente. Use-a para adaptar a técnica "
-        "e faça uma pergunta fechada sobre outro ponto útil, sem perguntar pela experiência de novo.\n"
+        "sem repetir a pergunta sobre experiência. Contato pessoal com a área "
+        "não estabelece experiência profissional.\n"
         f"{retry_instruction}"
         "Responda SO com um objeto JSON valido (nada fora dele), com estas chaves:\n"
-        '{"response_text": "<a fala final ao cliente: curta, natural, pt-BR, '
-        'terminando com uma pergunta fechada que avanca a venda>", '
+        '{"response_text": "<fala final curta, natural e em pt-BR>", '
         '"technique": "<VOSS|CHALLENGER|CIALDINI|SPIN>", '
         '"commitment_category": <"preco"|"prazo"|"forma_pagamento"|"desconto"|"frete"|"outro"|null>, '
         '"outcome": "<continue|close|escalate>"}\n'
         "Use null em commitment_category se a fala NAO assume compromisso comercial. "
         "Faca NO MAXIMO um compromisso comercial por fala; se tocar mais de um, "
         "escolha em commitment_category o de MAIOR prioridade de aprovacao: "
-        "desconto > preco > forma_pagamento > frete > prazo."
+        "desconto > preco > forma_pagamento > frete > prazo.\n"
+        "O contrato atual não inclui um passo verificado de inscrição ou matrícula. "
+        "Se o pedido for só de inscrição ou matrícula, encaminhe naquele turno "
+        "com outcome=escalate. Se o pedido também trouxer uma pergunta sobre a oferta, "
+        "responda à pergunta com os fatos verificados e mantenha outcome=continue. "
+        "Um pedido explícito de atendimento humano continua sendo encaminhado."
     )
 
 
