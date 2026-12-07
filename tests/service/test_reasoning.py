@@ -371,9 +371,13 @@ def test_nova_pergunta_de_objetivo_repetida_conserva_progresso_sem_publicar_rasc
     assert envelope.rapport == {"goal_question_asked": True}
 
 
-def test_objetivo_declarado_no_turno_resolve_qualificacao_sem_criar_marca_de_pergunta():
+@pytest.mark.parametrize("message", [
+    "Tenho cães em casa e estou conhecendo a profissão.",
+    "Quero trabalhar na área, qual é o preço?",
+])
+def test_objetivo_declarado_no_turno_resolve_qualificacao_sem_criar_marca_de_pergunta(message):
     request = _req().model_copy(update={
-        "message": "Tenho cães em casa e estou conhecendo a profissão.",
+        "message": message,
         "rapport": None,
     })
     replies = iter(["O que te interessa mais agora?", "Você quer tirar alguma dúvida sobre horários?"])
@@ -384,3 +388,17 @@ def test_objetivo_declarado_no_turno_resolve_qualificacao_sem_criar_marca_de_per
     )
     assert envelope.response_text == "Você quer tirar alguma dúvida sobre horários?"
     assert envelope.rapport is None
+
+
+def test_pergunta_de_horario_pode_mencionar_objetivo_ja_explorado():
+    request = _req().model_copy(update={"rapport": {"goal_question_asked": True}})
+    reply = "Para trabalhar na área, você prefere estudar de manhã ou à noite?"
+    generated = []
+
+    def generate(current):
+        generated.append(current._retry_reason)
+        return GeneratedTurn(response_text=reply)
+
+    envelope = reason(request, generate, lambda *_: ReplyReview(True, False))
+    assert envelope.response_text == reply
+    assert generated == [None]
