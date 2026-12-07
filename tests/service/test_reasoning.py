@@ -369,3 +369,18 @@ def test_nova_pergunta_de_objetivo_repetida_conserva_progresso_sem_publicar_rasc
     assert envelope.response_text == "Preciso confirmar esse detalhe com a equipe."
     assert envelope.commitment_category is CommitmentCategory.OUTRO
     assert envelope.rapport == {"goal_question_asked": True}
+
+
+def test_objetivo_declarado_no_turno_resolve_qualificacao_sem_criar_marca_de_pergunta():
+    request = _req().model_copy(update={
+        "message": "Tenho cães em casa e estou conhecendo a profissão.",
+        "rapport": None,
+    })
+    replies = iter(["O que te interessa mais agora?", "Você quer tirar alguma dúvida sobre horários?"])
+    envelope = reason(
+        request,
+        lambda _: GeneratedTurn(response_text=next(replies)),
+        lambda *_: ReplyReview(True, False),
+    )
+    assert envelope.response_text == "Você quer tirar alguma dúvida sobre horários?"
+    assert envelope.rapport is None

@@ -28,6 +28,7 @@ from .qualification import (
     asks_known_experience,
     experience_in,
     goal_asked_in,
+    has_declared_goal,
     requests_enrollment,
     stated_experience,
     with_qualification,
@@ -68,6 +69,7 @@ def reason(
 ) -> ResponseEnvelope:
     experience = stated_experience(req.message) or experience_in(req.rapport)
     goal_asked = goal_asked_in(req.rapport)
+    goal_addressed = goal_asked or has_declared_goal(req.message)
     req = req.model_copy(update={
         "rapport": with_qualification(req.rapport, experience, goal_asked),
     })
@@ -101,7 +103,7 @@ def reason(
         review = verify(req, response_text)
         if review is not None:
             asks_goal = review.asks_goal or asks_goal_question(response_text)
-            if review.supported and not (goal_asked and asks_goal):
+            if review.supported and not (goal_addressed and asks_goal):
                 goal_asked = goal_asked or asks_goal
                 break
             if not attempt:

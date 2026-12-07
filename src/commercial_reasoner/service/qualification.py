@@ -28,10 +28,15 @@ _EXPERIENCE_QUESTION = re.compile(
     r"|(?:e|se considera) iniciante)\b"
 )
 _GOAL_QUESTION = re.compile(
-    r"\b(?:qual (?:e )?(?:o )?seu objetivo|o que (?:te|voce) (?:trouxe|busca))\b"
+    r"\b(?:qual (?:e )?(?:o )?seu objetivo|o que (?:te|voce) (?:trouxe|busca|interessa mais))\b"
     r"|\b(?:conhecer|explorar|entender) (?:a|essa) (?:area|profissao|carreira)\b"
     r"|\b(?:por lazer|por diversao|por hobby|(?:prestar|oferecer) (?:um )?servicos?)\b"
     r"|\b(?:trabalhar|buscar (?:trabalho|emprego)) (?:na|nessa) area\b"
+)
+_DECLARED_GOAL = re.compile(
+    r"(?:(?:eu )?quero |estou )(?:conhecer|conhecendo) (?:a|essa) (?:area|profissao|carreira)"
+    r"|(?:eu )?quero (?:trabalhar|buscar (?:trabalho|emprego)) (?:na|nessa) area"
+    r"|(?:eu )?quero [\w ]{1,60} por (?:lazer|diversao|hobby)"
 )
 _QUESTION_INVITATION = re.compile(r"\bme (?:conta|diz|conte|diga) (?:se|qual|o que)\b")
 _SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+|\n+")
@@ -114,4 +119,16 @@ def asks_goal_question(reply: str) -> bool:
         text = _plain(sentence)
         if _GOAL_QUESTION.search(text) and (sentence.endswith("?") or _QUESTION_INVITATION.search(text)):
             return True
+    return False
+
+
+def has_declared_goal(message: str) -> bool:
+    """Usa uma declaração direta no turno atual para evitar uma nova pergunta."""
+    for sentence in _SENTENCE_BREAK.split(message.strip()):
+        if sentence.endswith("?"):
+            continue
+        text = _plain(sentence).rstrip(".!")
+        for part in re.split(r", | e ", text):
+            if _DECLARED_GOAL.fullmatch(part):
+                return True
     return False

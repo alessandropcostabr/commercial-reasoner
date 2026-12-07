@@ -136,7 +136,7 @@ def test_messages_reinjeta_so_historico_do_cliente(monkeypatch, tmp_path):
 )
 def test_llm_jornada_sintetica_integracao_real(playbook, opening, interest):
     from commercial_reasoner.service.llm import llm_generate, llm_verify
-    from commercial_reasoner.service.qualification import asks_goal_question, asks_known_experience
+    from commercial_reasoner.service.qualification import asks_goal_question, asks_known_experience, has_declared_goal
 
     messages = [
         opening,
@@ -162,7 +162,7 @@ def test_llm_jornada_sintetica_integracao_real(playbook, opening, interest):
         })
         envelope = reason(request, llm_generate, verify)
         print(f"\nCliente fictício: {message}\n{envelope.outcome}: {envelope.response_text}")
-        if rapport and rapport.get("goal_question_asked"):
+        if (rapport and rapport.get("goal_question_asked")) or has_declared_goal(message):
             assert not asks_goal_question(envelope.response_text)
         rapport = envelope.rapport
 
