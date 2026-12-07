@@ -134,8 +134,10 @@ def build_system_prompt(req: ReasonRequest) -> str:
         "escolha em commitment_category o de MAIOR prioridade de aprovacao: "
         "desconto > preco > forma_pagamento > frete > prazo.\n"
         "O contrato atual não inclui um passo verificado de inscrição ou matrícula. "
-        "Se a pessoa pedir para se inscrever ou se matricular, encaminhe naquele turno "
-        "com outcome=escalate."
+        "Se o pedido for só de inscrição ou matrícula, encaminhe naquele turno "
+        "com outcome=escalate. Se o pedido também trouxer uma pergunta sobre a oferta, "
+        "responda à pergunta com os fatos verificados e mantenha outcome=continue. "
+        "Um pedido explícito de atendimento humano continua sendo encaminhado."
     )
 
 
