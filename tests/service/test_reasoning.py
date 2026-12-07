@@ -108,3 +108,63 @@ def test_bant_e_calculado_so_da_fala_do_cliente():
 def test_bant_explicito_do_gerador_tem_prioridade():
     env = reason(_req(), generate=_gen("Quer que eu explique a turma?", bant={"budget": 7}))
     assert env.bant == {"budget": 7}
+
+
+def test_qualificacao_confirmada_avanca_e_nao_volta_a_perguntar_experiencia():
+    first = _req().model_copy(update={"message": "Estou começando do zero na área.", "rapport": None})
+
+    def answer_with_progress(current):
+        assert current.rapport["professional_experience"] == "beginner"
+        assert current.history == []
+        return GeneratedTurn(
+            response_text="Entendi. Você já tem experiência profissional ou está começando do zero?",
+            technique=Technique.SPIN,
+            outcome=Outcome.CONTINUE,
+        )
+
+    envelope = reason(first, generate=answer_with_progress)
+    assert envelope.rapport == {"professional_experience": "beginner", "qualification_followup_used": True}
+    assert envelope.response_text == (
+        "Entendi. Você prefere entender como funciona ou conversar sobre o próximo passo?"
+    )
+
+    followup = first.model_copy(update={
+        "message": "Tenho contato com animais em casa.", "rapport": envelope.rapport,
+    })
+    new_question = "Quer saber como são as aulas?"
+    later = reason(followup, generate=_gen(new_question))
+    assert later.rapport == envelope.rapport
+    assert later.response_text == new_question
+
+    repeats_again = reason(followup, generate=answer_with_progress)
+    assert repeats_again.outcome is Outcome.ESCALATE
+    assert repeats_again.response_text == "Vou encaminhar para a equipe."
+
+
+def test_experiencia_usa_declaracao_explicita_e_preserva_cotacao_e_pergunta_nova():
+    request = _req().model_copy(update={
+        "message": "Já trabalho na área.",
+        "rapport": {"professional_experience": "beginner", "heat": "quente"},
+    })
+    reply = "À vista fica R$ 1.000. Você é iniciante? Quer que eu explique as opções de pagamento?"
+    envelope = reason(request, generate=_gen(reply, rapport={"heat": "quente"}))
+    assert envelope.rapport == {"professional_experience": "experienced", "heat": "quente"}
+    assert envelope.response_text == "À vista fica R$ 1.000. Quer que eu explique as opções de pagamento?"
+    assert envelope.commitment_category is CommitmentCategory.PRECO
+    assert envelope.outcome is Outcome.CONTINUE
+
+
+def test_contato_com_animais_nao_confirma_experiencia_nem_fato_inventado_pelo_gerador():
+    request = _req().model_copy(update={"message": "Tenho animais em casa.", "rapport": None})
+    reply = "Você está começando do zero na área?"
+    envelope = reason(request, generate=_gen(reply, rapport={"professional_experience": "experienced"}))
+    assert "professional_experience" not in envelope.rapport
+    assert envelope.response_text == reply
+
+
+def test_pergunta_repetida_nao_desativa_escalacao_financeira():
+    request = _req().model_copy(update={"message": "Começando do zero."})
+    reply = "À vista fica R$ 1.500. Você está começando do zero?"
+    envelope = reason(request, generate=_gen(reply))
+    assert envelope.outcome is Outcome.ESCALATE
+    assert envelope.response_text == "Vou encaminhar para a equipe."

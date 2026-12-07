@@ -91,6 +91,9 @@ def build_system_prompt(req: ReasonRequest) -> str:
         "NUNCA invente numero/preco/data.\n"
         f"{facts}\n\n"
         f"Estagio da conversa: {req.stage}. Rapport: {rapport}.\n"
+        "Se professional_experience for beginner ou experienced, a experiência "
+        "profissional já foi confirmada pelo cliente. Use-a para adaptar a técnica "
+        "e faça uma pergunta fechada sobre outro ponto útil, sem perguntar pela experiência de novo.\n"
         "Responda SO com um objeto JSON valido (nada fora dele), com estas chaves:\n"
         '{"response_text": "<a fala final ao cliente: curta, natural, pt-BR, '
         'terminando com uma pergunta fechada que avanca a venda>", '

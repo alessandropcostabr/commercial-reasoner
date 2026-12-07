@@ -23,6 +23,14 @@ from .contract import (
     Technique,
     build_envelope,
 )
+from .qualification import (
+    EXPERIENCE_KEY,
+    FOLLOWUP_KEY,
+    advance_past_experience_question,
+    experience_in,
+    stated_experience,
+    with_experience,
+)
 
 # Gerador de resposta: recebe o request, devolve os campos "de conteudo" do
 # envelope. So o texto/tecnica/estagio; o gate e o envelope sao deste modulo.
@@ -45,10 +53,21 @@ def _stub_generate(req: ReasonRequest) -> GeneratedTurn:
 
 
 def reason(req: ReasonRequest, generate: GenerateFn = _stub_generate) -> ResponseEnvelope:
+    previous_experience = experience_in(req.rapport)
+    experience = stated_experience(req.message) or previous_experience
+    followup_used = isinstance(req.rapport, dict) and (
+        experience == previous_experience and req.rapport.get(FOLLOWUP_KEY) is True
+    )
+    if experience is not None:
+        req = req.model_copy(update={"rapport": with_experience(req.rapport, experience, followup_used)})
     gen = generate(req)
     response_text: str = gen["response_text"]
     technique: Technique = gen.get("technique", Technique.VOSS)
     outcome: Outcome = gen.get("outcome", Outcome.CONTINUE)
+    rapport = gen.get("rapport", req.rapport)
+    if experience is None and isinstance(rapport, dict):
+        # O gerador não estabelece fatos que o cliente não declarou.
+        rapport = {key: value for key, value in rapport.items() if key not in (EXPERIENCE_KEY, FOLLOWUP_KEY)}
     # Categoria do compromisso: o gerador tem prioridade (structured output do LLM,
     # passo futuro); sem ele, classificador deterministico rotula pelo texto.
     # Presenca da CHAVE, nao truthiness: um None EXPLICITO do gerador ("decidi que
@@ -65,9 +84,17 @@ def reason(req: ReasonRequest, generate: GenerateFn = _stub_generate) -> Respons
     verdict = check_response(response_text, canonical)
     if verdict.decision == "block":
         outcome = Outcome.ESCALATE
+    if outcome == Outcome.CONTINUE and experience is not None:
+        advanced, followup_used = advance_past_experience_question(response_text, followup_used)
+        if advanced is None:
+            outcome = Outcome.ESCALATE
+        else:
+            response_text = advanced
     if outcome == Outcome.ESCALATE:
         # O envelope exige texto nao vazio, mas a fala recusada nao pode sair da engine.
         response_text = _ESCALATION_TEXT
+    if experience is not None:
+        rapport = with_experience(rapport, experience, followup_used)
 
     bant = (
         gen["bant"]
@@ -81,7 +108,7 @@ def reason(req: ReasonRequest, generate: GenerateFn = _stub_generate) -> Respons
         technique=technique,
         outcome=outcome,
         commitment_category=commitment,
-        rapport=gen.get("rapport", "__inherit__"),
+        rapport=rapport,
         stage=gen.get("stage"),
         bant=bant,
     )
