@@ -9,6 +9,7 @@ from .contract import RapportT, ReasonRequest
 
 Experience = Literal["beginner", "experienced"]
 EXPERIENCE_KEY = "professional_experience"
+GOAL_ASKED_KEY = "goal_question_asked"
 
 _BEGINNER = re.compile(
     r"(?:(?:estou|to) )?comecando do zero(?: (?:na|nessa) area)?"
@@ -26,6 +27,23 @@ _EXPERIENCE_QUESTION = re.compile(
     r"|ja (?:trabalha|trabalhou|atua|atuou) (?:com|na|nessa)"
     r"|(?:e|se considera) iniciante)\b"
 )
+_DIRECT_GOAL_QUESTION = re.compile(
+    r"^(?:qual (?:e )?(?:o )?seu objetivo|seu objetivo (?:e|seria)|o que (?:te|voce) (?:trouxe|busca|interessa mais))\b"
+)
+_GOAL_QUESTION_START = re.compile(
+    r"^(?:(?:voce )?(?:ja )?(?:quer|prefere|pretende|pensa em|gostaria de)|como (?:voce )?quer usar)\b"
+)
+_GOAL_TOPIC = re.compile(
+    r"\b(?:conhecer|explorar|entender) (?:a|essa) (?:area|profissao|carreira)\b"
+    r"|\b(?:por lazer|por diversao|por hobby|(?:prestar|oferecer) (?:um )?servicos?)\b"
+    r"|\b(?:trabalhar|buscar (?:trabalho|emprego)) (?:na|nessa) area\b"
+)
+_DECLARED_GOAL = re.compile(
+    r"(?:(?:eu )?quero |estou )(?:conhecer|conhecendo) (?:a|essa) (?:area|profissao|carreira)"
+    r"|(?:eu )?quero (?:trabalhar|buscar (?:trabalho|emprego)) (?:na|nessa) area"
+    r"|(?:eu )?quero [\w ]{1,60} por (?:lazer|diversao|hobby)"
+)
+_QUESTION_INVITATION = re.compile(r"\bme (?:conta|diz|conte|diga) (?=se |qual |o que )")
 _SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+|\n+")
 _CONFIRMATION_TAG = re.compile(r",\s*(?:certo|correto|confere|ne|nao e|ou nao)\s*\?$")
 
@@ -60,19 +78,34 @@ def stated_experience(message: str) -> Experience | None:
     return found.pop() if len(found) == 1 else None
 
 
-def with_experience(rapport: RapportT, experience: Experience) -> RapportT:
+def goal_asked_in(rapport: RapportT) -> bool:
+    return isinstance(rapport, dict) and rapport.get(GOAL_ASKED_KEY) is True
+
+
+def with_qualification(rapport: RapportT, experience: Experience | None, goal_asked: bool) -> RapportT:
+    if not isinstance(rapport, dict) and experience is None and not goal_asked:
+        return rapport
+
     fields = dict(rapport) if isinstance(rapport, dict) else {}
+    fields.pop(EXPERIENCE_KEY, None)
+    fields.pop(GOAL_ASKED_KEY, None)
     if isinstance(rapport, (int, float)):
         fields["score"] = rapport
-    fields[EXPERIENCE_KEY] = experience
+
+    progress = {}
+    if experience is not None:
+        progress[EXPERIENCE_KEY] = experience
+    if goal_asked:
+        progress[GOAL_ASKED_KEY] = True
+    fields.update(progress)
+
     if len(fields) <= 64:
         try:
             return ReasonRequest.rapport_is_bounded_json(fields)
         except ValueError:
             pass
-    # A experiência confirmada continua disponível mesmo se a telemetria antiga
-    # já ocupava todo o limite de transporte.
-    return {EXPERIENCE_KEY: experience}
+    # Preserva o progresso se a telemetria antiga exceder o limite.
+    return progress
 
 
 def asks_known_experience(reply: str) -> bool:
@@ -81,5 +114,35 @@ def asks_known_experience(reply: str) -> bool:
             continue
         question = _CONFIRMATION_TAG.sub("?", _plain(sentence))
         if _EXPERIENCE_QUESTION.match(re.split(r"[:,]", question)[-1].strip()):
+            return True
+    return False
+
+
+def asks_goal_question(reply: str) -> bool:
+    """Reconhece perguntas de objetivo sem confundir uma menção com o pedido."""
+    for sentence in _SENTENCE_BREAK.split(reply.strip()):
+        text = _plain(sentence)
+        if not sentence.endswith("?") and not _QUESTION_INVITATION.search(text):
+            continue
+        for clause in re.split(r"[,;:]\s*", text):
+            invitation = _QUESTION_INVITATION.search(clause)
+            question = clause.strip()
+            if invitation:
+                question = clause[invitation.end():].strip().removeprefix("se ")
+            if _DIRECT_GOAL_QUESTION.match(question):
+                return True
+            if _GOAL_QUESTION_START.match(question) and _GOAL_TOPIC.search(question):
+                return True
+    return False
+
+
+def has_declared_goal(message: str) -> bool:
+    """Usa uma declaração direta no turno atual para evitar uma nova pergunta."""
+    for sentence in _SENTENCE_BREAK.split(message.strip()):
+        text = _plain(sentence).rstrip(".!?")
+        clauses = re.split(r",\s*| e ", text)
+        if sentence.endswith("?"):
+            clauses = clauses[:-1]
+        if any(_DECLARED_GOAL.fullmatch(part.strip()) for part in clauses):
             return True
     return False

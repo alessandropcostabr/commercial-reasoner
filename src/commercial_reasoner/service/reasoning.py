@@ -10,7 +10,7 @@ que nao confere), sinaliza `outcome=escalate` -> o LATE mostra a resposta-segura
 """
 from __future__ import annotations
 
-from typing import Callable, Optional
+from typing import Callable, NamedTuple, Optional
 
 from ..memory import canonical_from_mapping, check_response
 from .bant import score_bant
@@ -24,19 +24,29 @@ from .contract import (
     build_envelope,
 )
 from .qualification import (
-    EXPERIENCE_KEY,
+    asks_goal_question,
     asks_known_experience,
     experience_in,
+    goal_asked_in,
+    has_declared_goal,
     requests_enrollment,
     stated_experience,
-    with_experience,
+    with_qualification,
 )
 
 # Gerador de resposta: recebe o request, devolve os campos "de conteudo" do
 # envelope. So o texto/tecnica/estagio; o gate e o envelope sao deste modulo.
 GenerateFn = Callable[[ReasonRequest], "GeneratedTurn"]
 
+class ReplyReview(NamedTuple):
+    supported: bool
+    asks_goal: bool
+
+
+ReviewFn = Callable[[ReasonRequest, str], ReplyReview | None]
+
 _ESCALATION_TEXT = "Vou encaminhar para a equipe."
+_REVIEW_TEXT = "Preciso confirmar esse detalhe com a equipe."
 
 
 class GeneratedTurn(dict):
@@ -52,10 +62,17 @@ def _stub_generate(req: ReasonRequest) -> GeneratedTurn:
     )
 
 
-def reason(req: ReasonRequest, generate: GenerateFn = _stub_generate) -> ResponseEnvelope:
+def reason(
+    req: ReasonRequest,
+    generate: GenerateFn = _stub_generate,
+    verify: ReviewFn | None = None,
+) -> ResponseEnvelope:
     experience = stated_experience(req.message) or experience_in(req.rapport)
-    if experience is not None:
-        req = req.model_copy(update={"rapport": with_experience(req.rapport, experience)})
+    goal_asked = goal_asked_in(req.rapport)
+    goal_addressed = goal_asked or has_declared_goal(req.message)
+    req = req.model_copy(update={
+        "rapport": with_qualification(req.rapport, experience, goal_asked),
+    })
 
     canonical = canonical_from_mapping(req.grounded_facts.model_dump())
     # O contrato atual não fornece uma ação verificada de matrícula.
@@ -71,20 +88,41 @@ def reason(req: ReasonRequest, generate: GenerateFn = _stub_generate) -> Respons
             gen = generate(req)
         response_text: str = gen["response_text"]
         outcome = gen.get("outcome", Outcome.CONTINUE)
-        if check_response(response_text, canonical).decision == "block":
+        if outcome == Outcome.ESCALATE or check_response(response_text, canonical).decision == "block":
             outcome = Outcome.ESCALATE
-        if outcome == Outcome.ESCALATE or experience is None or not asks_known_experience(response_text):
             break
-        if attempt:
-            outcome = Outcome.ESCALATE
-        else:
-            req._qualification_retry = True
+        if experience is not None and asks_known_experience(response_text):
+            if attempt:
+                outcome = Outcome.ESCALATE
+                break
+            req._retry_reason = "experience"
+            continue
+        if verify is None:
+            break
+
+        review = verify(req, response_text)
+        if review is not None:
+            asks_goal = review.asks_goal or asks_goal_question(response_text)
+            if review.supported and not (goal_addressed and asks_goal):
+                goal_asked = goal_asked or asks_goal
+                break
+            if not attempt:
+                req._retry_reason = "goal" if review.supported else "unsupported"
+                continue
+
+        # A policy do interlocutor ainda pode substituir o fallback por uma
+        # cotação determinística. Sem substituição, OUTRO exige revisão.
+        response_text = _REVIEW_TEXT
+        outcome = Outcome.CONTINUE
+        gen = GeneratedTurn(
+            response_text=response_text,
+            outcome=outcome,
+            commitment_category=CommitmentCategory.OUTRO,
+        )
+        break
 
     technique: Technique = gen.get("technique", Technique.VOSS)
-    rapport = gen.get("rapport", req.rapport)
-    if experience is None and isinstance(rapport, dict):
-        # O gerador não estabelece fatos que o cliente não declarou.
-        rapport = {key: value for key, value in rapport.items() if key != EXPERIENCE_KEY}
+    rapport = with_qualification(gen.get("rapport", req.rapport), experience, goal_asked)
     # Categoria do compromisso: o gerador tem prioridade (structured output do LLM,
     # passo futuro); sem ele, classificador deterministico rotula pelo texto.
     # Presenca da CHAVE, nao truthiness: um None EXPLICITO do gerador ("decidi que
@@ -99,8 +137,6 @@ def reason(req: ReasonRequest, generate: GenerateFn = _stub_generate) -> Respons
     if outcome == Outcome.ESCALATE:
         # O envelope exige texto nao vazio, mas a fala recusada nao pode sair da engine.
         response_text = _ESCALATION_TEXT
-    if experience is not None:
-        rapport = with_experience(rapport, experience)
 
     bant = (
         gen["bant"]

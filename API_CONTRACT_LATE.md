@@ -159,6 +159,19 @@ Como o contrato não transporta uma ação verificada de inscrição ou matrícu
 pedidos explícitos reconhecidos de inscrição ou matrícula devolvem `escalate`
 diretamente. Perguntas de preço e mensagens mistas seguem a avaliação usual.
 
+No modo LLM, um parecer separado avalia as afirmações do rascunho com os
+fatos verificados e identifica perguntas sobre o objetivo principal.
+`rapport.goal_question_asked: true` indica que o assunto já foi explorado.
+O consumidor reapresenta a marca apenas após entregar a resposta avaliada
+e preserva o estado anterior quando substitui o texto por uma cotação.
+
+Uma alegação sem fonte ou uma pergunta de objetivo repetida pode provocar a
+mesma reformulação única, com o gate financeiro reaplicado. Parecer
+indisponível ou reprovação final produzem texto neutro com `outcome=continue`
+e `commitment_category=outro`. Isso mantém disponível a cotação determinística
+do consumidor e permite revisão humana das demais sugestões. O parecer é
+probabilístico e não substitui fatos canônicos nem autorização de envio.
+
 ## 7. Validação da integração
 
 O [conjunto de testes do serviço](./tests/service/) cobre assinatura sobre

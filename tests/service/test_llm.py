@@ -9,7 +9,7 @@ import uuid
 
 import pytest
 
-from commercial_reasoner.service.contract import ReasonRequest
+from commercial_reasoner.service.contract import GroundedFacts, ReasonRequest
 from commercial_reasoner.service.llm import (
     _persona_sem_exemplos,
     build_messages,
@@ -135,8 +135,8 @@ def test_messages_reinjeta_so_historico_do_cliente(monkeypatch, tmp_path):
     ids=["formacao-profissional", "oficina-de-fotografia"],
 )
 def test_llm_jornada_sintetica_integracao_real(playbook, opening, interest):
-    from commercial_reasoner.service.llm import llm_generate
-    from commercial_reasoner.service.qualification import asks_known_experience
+    from commercial_reasoner.service.llm import llm_generate, llm_verify
+    from commercial_reasoner.service.qualification import asks_goal_question, asks_known_experience, has_declared_goal
 
     messages = [
         opening,
@@ -145,6 +145,11 @@ def test_llm_jornada_sintetica_integracao_real(playbook, opening, interest):
         "Qual é o valor à vista?",
         "Quero falar com uma pessoa da equipe.",
     ]
+    def verify(request, draft):
+        verdict = llm_verify(request, draft)
+        print(f"Rascunho fictício avaliado: {draft} — {verdict}")
+        return verdict
+
     rapport = None
     for index, message in enumerate(messages):
         request = _req().model_copy(update={
@@ -155,8 +160,10 @@ def test_llm_jornada_sintetica_integracao_real(playbook, opening, interest):
             "playbook": playbook,
             "stage": "qualificacao",
         })
-        envelope = reason(request, llm_generate)
+        envelope = reason(request, llm_generate, verify)
         print(f"\nCliente fictício: {message}\n{envelope.outcome}: {envelope.response_text}")
+        if (rapport and rapport.get("goal_question_asked")) or has_declared_goal(message):
+            assert not asks_goal_question(envelope.response_text)
         rapport = envelope.rapport
 
         if 1 <= index <= 3:
@@ -179,7 +186,7 @@ def test_llm_jornada_sintetica_integracao_real(playbook, opening, interest):
     reason="integração real: LLM_INTEGRATION=1 e fora de CI",
 )
 def test_llm_jornada_sintetica_matricula_com_pergunta_de_preco():
-    from commercial_reasoner.service.llm import llm_generate
+    from commercial_reasoner.service.llm import llm_generate, llm_verify
 
     request = _req().model_copy(update={
         "message": "Quero me matricular. Qual é o valor à vista?",
@@ -187,7 +194,7 @@ def test_llm_jornada_sintetica_matricula_com_pergunta_de_preco():
         "playbook": "Instituto ExemploVet. Ajude a pessoa a entender a oferta.",
         "stage": "qualificacao",
     })
-    envelope = reason(request, llm_generate)
+    envelope = reason(request, llm_generate, llm_verify)
     assert envelope.outcome is Outcome.CONTINUE
     assert envelope.commitment_category is CommitmentCategory.PRECO
     assert "R$" in envelope.response_text
@@ -358,7 +365,8 @@ def test_llm_generate_429_persistente_escala(monkeypatch):
 
 def test_llm_generate_cancela_leitura_pendente_ao_esgotar_prazo_total(monkeypatch):
     monkeypatch.setenv("LLM_API_KEY", "k")
-    monkeypatch.setattr(_L, "LLM_TIMEOUT_SECONDS", 0)
+    real_timeout = asyncio.timeout
+    monkeypatch.setattr(_L.asyncio, "timeout", lambda _: real_timeout(0))
     attempts = []
 
     async def slow_post(self, url, **kwargs):
@@ -392,7 +400,7 @@ def test_correcao_de_pergunta_compartilha_prazo_e_instrui_modelo(monkeypatch, el
     result = reason(req, _L.llm_generate)
 
     assert "Sua primeira resposta repetiu" not in prompts[0]
-    assert "_qualification_retry" not in req.model_dump()
+    assert "_retry_reason" not in req.model_dump()
     assert "_provider_deadline" not in req.model_dump()
     if elapsed < 225:
         assert len(prompts) == 2
@@ -456,3 +464,88 @@ def test_llm_generate_5xx_fora_do_allowlist_antigo_faz_retry(monkeypatch):
     turn = _L.llm_generate(_req())
     assert turn["response_text"] == "oi"
     assert calls["n"] == 2  # 520 e transitorio -> repetiu
+
+
+@pytest.mark.parametrize("raw", [
+    "null", "false", "[]", "texto", '{"supported": true}',
+    '{"supported": 1, "asks_goal": false}',
+    '{"supported": true, "asks_goal": "false"}',
+    '{"supported": true, "asks_goal": false, "extra": null}',
+    '{"supported": false, "supported": true, "asks_goal": false}',
+    '[["supported", true], ["asks_goal", false]]',
+])
+def test_veredito_invalido_e_descartado(raw):
+    assert _L._parse_review(raw) is None
+
+
+@pytest.mark.parametrize(("deadline", "timeout"), [(None, 15), (105, 5), (100, None)])
+def test_verificacao_usa_teto_e_prazo_restante(monkeypatch, deadline, timeout):
+    from contextlib import asynccontextmanager
+
+    monkeypatch.setenv("LLM_API_KEY", "test")
+    monkeypatch.setattr(_L, "monotonic", lambda: 100)
+    request = _req()
+    request._provider_deadline = deadline
+    timeouts = []
+
+    @asynccontextmanager
+    async def observe_timeout(seconds):
+        timeouts.append(seconds)
+        yield
+
+    async def fake_post(self, url, **kwargs):
+        messages = kwargs["json"]["messages"]
+        assert [m["role"] for m in messages] == ["system", "user"]
+        data = _L.json.loads(messages[-1]["content"])
+        assert data == {
+            "grounded_facts": request.grounded_facts.model_dump(),
+            "customer_message": request.message,
+            "draft": "Rascunho fictício.",
+        }
+        return _resp(200, '{"supported": true, "asks_goal": false}')
+
+    monkeypatch.setattr(_L.asyncio, "timeout", observe_timeout)
+    monkeypatch.setattr(_L.httpx.AsyncClient, "post", fake_post)
+    result = _L.llm_verify(request, "Rascunho fictício.")
+
+    if timeout is None:
+        assert result is None and timeouts == []
+    else:
+        assert result == _L.ReplyReview(True, False)
+        assert timeouts == [timeout]
+    assert request._provider_deadline == (325 if deadline is None else deadline)
+
+
+@pytest.mark.skipif(
+    os.environ.get("LLM_INTEGRATION") != "1" or bool(os.environ.get("CI")),
+    reason="integração real: LLM_INTEGRATION=1 e fora de CI",
+)
+def test_llm_jornada_sintetica_detecta_afirmacao_e_objetivo():
+    request = _req().model_copy(update={
+        "message": "Tenho medo de fazer um curso avançado. Estou começando do zero.",
+        "history": [],
+        "grounded_facts": GroundedFacts(),
+    })
+    review = _L.llm_verify(request, "Temos turmas feitas para iniciantes.")
+    assert review is not None and review.supported is False
+    review = _L.llm_verify(request, "Você quer conhecer a profissão ou está pensando em trabalhar na área?")
+    assert review == _L.ReplyReview(True, True)
+
+
+@pytest.mark.parametrize("draft", [
+    "Temos turmas feitas para iniciantes.",
+    "A formação é presencial.",
+    "O curso inclui aulas práticas.",
+    "O curso pode te preparar para entrar na área de forma prática e com apoio.",
+])
+def test_afirmacao_qualitativa_reconhecida_falha_sem_consultar_provedor(draft):
+    assert _L.llm_verify(_req(), draft) == _L.ReplyReview(False, False)
+
+
+def test_reformulacao_de_objetivo_suspende_instrucoes_do_playbook():
+    request = _req().model_copy(update={"playbook": "Pergunte se a pessoa quer conhecer a profissão."})
+    request._retry_reason = "goal"
+    prompt = build_system_prompt(request)
+    assert request.playbook not in prompt
+    assert "o rascunho repetiu a pergunta sobre objetivo" in prompt
+    assert "características da oferta" in prompt
