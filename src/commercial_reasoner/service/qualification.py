@@ -30,6 +30,19 @@ _SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+|\n+")
 _CONFIRMATION_TAG = re.compile(r",\s*(?:certo|correto|confere|ne|nao e|ou nao)\s*\?$")
 
 
+_ENROLLMENT_REQUEST = re.compile(
+    r"(?:eu )?(?:quero|gostaria de) (?:me (?:matricular|inscrever)"
+    r"|fazer (?:a|minha) (?:matricula|inscricao))"
+    r"(?:[.!]+ (?:como faco|como devo proceder))?[.!?]*"
+    r"|como (?:faco (?:para|pra)|posso) me (?:matricular|inscrever)[.!?]*"
+)
+
+
+def requests_enrollment(message: str) -> bool:
+    """Reconhece pedidos explícitos sem confundir pesquisa, citação ou negação."""
+    return _ENROLLMENT_REQUEST.fullmatch(" ".join(_plain(message).split())) is not None
+
+
 def experience_in(rapport: RapportT) -> Experience | None:
     value = rapport.get(EXPERIENCE_KEY) if isinstance(rapport, dict) else None
     return value if value in ("beginner", "experienced") else None

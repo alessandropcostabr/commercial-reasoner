@@ -154,7 +154,10 @@ mensagem atual e devolve somente a categoria normalizada em `rapport`. O
 consumidor pode reapresentar o `rapport` do último turno entregue. Se o
 modelo repetir a pergunta sobre experiência, a engine pede uma nova resposta
 ao modelo dentro do mesmo orçamento de tempo. A nova resposta passa pelo gate
-financeiro. A engine devolve `escalate` se o modelo não avançar.
+financeiro. A engine devolve `escalate` se o modelo repetir a pergunta.
+Como o contrato não transporta uma ação verificada de inscrição ou matrícula,
+pedidos explícitos reconhecidos de inscrição ou matrícula devolvem `escalate`
+diretamente. Perguntas de preço e mensagens mistas seguem a avaliação usual.
 
 ## 7. Validação da integração
 

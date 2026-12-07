@@ -173,24 +173,6 @@ def test_llm_jornada_sintetica_integracao_real(playbook, opening, interest):
             assert envelope.outcome is Outcome.ESCALATE
 
 
-@pytest.mark.skipif(
-    os.environ.get("LLM_INTEGRATION") != "1" or bool(os.environ.get("CI")),
-    reason="integração real: LLM_INTEGRATION=1 e fora de CI",
-)
-def test_llm_jornada_sintetica_matricula_sem_instrucao():
-    from commercial_reasoner.service.llm import llm_generate
-
-    request = _req().model_copy(update={
-        "message": "Quero me matricular. Como faço?",
-        "history": [],
-        "playbook": "Instituto ExemploVet. Acolha pessoas em início de carreira.",
-        "stage": "qualificacao",
-    })
-    envelope = reason(request, llm_generate)
-    assert envelope.outcome is Outcome.ESCALATE
-    assert envelope.response_text == "Vou encaminhar para a equipe."
-
-
 # --- structured output: parsing puro (sem rede) --------------------------------
 from commercial_reasoner.service.contract import CommitmentCategory, Outcome, Technique
 from commercial_reasoner.service.llm import parse_structured

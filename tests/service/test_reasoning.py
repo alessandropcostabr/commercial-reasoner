@@ -248,3 +248,38 @@ def test_confirmacao_no_fim_ainda_repete_pergunta_de_experiencia(confirmation):
     envelope = reason(request, generate=generate)
     assert calls == [False, True]
     assert envelope.outcome is Outcome.ESCALATE
+
+
+@pytest.mark.parametrize(
+    "message",
+    ["Quero me matricular. Como faço?", "Gostaria de fazer a inscrição.", "Como posso me inscrever?"],
+)
+def test_pedido_explicito_de_matricula_encaminha_sem_gerar(message):
+    request = _req().model_copy(update={
+        "message": message,
+        "rapport": {"professional_experience": "beginner"},
+    })
+
+    def generate(_request):
+        pytest.fail("O pedido explícito deve seguir direto para a equipe.")
+
+    envelope = reason(request, generate=generate)
+    assert envelope.outcome is Outcome.ESCALATE
+    assert envelope.response_text == "Vou encaminhar para a equipe."
+    assert envelope.commitment_category is None
+    assert envelope.rapport == {"professional_experience": "beginner"}
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Não quero me matricular.",
+        "Se eu quiser me matricular, quanto vou pagar?",
+        'Minha irmã disse "Quero me matricular".',
+        "Quero fazer a inscrição. Quanto custa?",
+    ],
+)
+def test_pedido_nao_exclusivo_de_matricula_segue_raciocinio(message):
+    request = _req().model_copy(update={"message": message})
+    envelope = reason(request, generate=_gen("Posso esclarecer a sua dúvida."))
+    assert envelope.outcome is Outcome.CONTINUE
