@@ -98,7 +98,7 @@ def test_persona_http_padrao_serve_produtos_distintos(monkeypatch, playbook):
     assert "Uma resposta de preço mantém outcome=continue." in prompt
     assert "atendimento humano, use outcome=escalate" in prompt
     assert "Para pontos sem fonte verificada" in prompt
-    assert "Sem instrução de matrícula verificada, use outcome=escalate." in prompt
+    assert "pedir para se inscrever ou se matricular, encaminhe naquele turno" in prompt
 
 
 def test_messages_reinjeta_so_historico_do_cliente(monkeypatch, tmp_path):

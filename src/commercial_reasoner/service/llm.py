@@ -107,8 +107,6 @@ def build_system_prompt(req: ReasonRequest) -> str:
         "sobre preço ou pagamento. Responda a pergunta direta antes de retomar "
         "a qualificação. Uma resposta de preço mantém outcome=continue. "
         "Com o próximo passo claro, pode responder sem pergunta. "
-        "Se a pessoa quiser se matricular, trate a matrícula naquele turno. "
-        "Sem instrução de matrícula verificada, use outcome=escalate. "
         "Só confirme uma ação comercial que tenha sido comprovadamente realizada. "
         "Use outcome=close apenas se a pessoa encerrar a conversa ou o atendimento "
         "estiver concluído. Quando a pessoa pedir atendimento humano, use outcome=escalate.\n"
@@ -134,7 +132,10 @@ def build_system_prompt(req: ReasonRequest) -> str:
         "Use null em commitment_category se a fala NAO assume compromisso comercial. "
         "Faca NO MAXIMO um compromisso comercial por fala; se tocar mais de um, "
         "escolha em commitment_category o de MAIOR prioridade de aprovacao: "
-        "desconto > preco > forma_pagamento > frete > prazo."
+        "desconto > preco > forma_pagamento > frete > prazo.\n"
+        "O contrato atual não inclui um passo verificado de inscrição ou matrícula. "
+        "Se a pessoa pedir para se inscrever ou se matricular, encaminhe naquele turno "
+        "com outcome=escalate."
     )
 
 
