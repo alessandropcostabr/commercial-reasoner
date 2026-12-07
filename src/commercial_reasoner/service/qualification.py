@@ -9,7 +9,6 @@ from .contract import RapportT, ReasonRequest
 
 Experience = Literal["beginner", "experienced"]
 EXPERIENCE_KEY = "professional_experience"
-FOLLOWUP_KEY = "qualification_followup_used"
 
 _BEGINNER = re.compile(
     r"(?:(?:estou|to) )?comecando do zero(?: (?:na|nessa) area)?"
@@ -28,7 +27,6 @@ _EXPERIENCE_QUESTION = re.compile(
     r"|(?:e|se considera) iniciante)\b"
 )
 _SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+|\n+")
-_NEXT_QUESTION = "Você prefere entender como funciona ou conversar sobre o próximo passo?"
 
 
 def experience_in(rapport: RapportT) -> Experience | None:
@@ -48,15 +46,11 @@ def stated_experience(message: str) -> Experience | None:
     return found.pop() if len(found) == 1 else None
 
 
-def with_experience(rapport: RapportT, experience: Experience, followup_used: bool) -> RapportT:
+def with_experience(rapport: RapportT, experience: Experience) -> RapportT:
     fields = dict(rapport) if isinstance(rapport, dict) else {}
     if isinstance(rapport, (int, float)):
         fields["score"] = rapport
     fields[EXPERIENCE_KEY] = experience
-    if followup_used:
-        fields[FOLLOWUP_KEY] = True
-    else:
-        fields.pop(FOLLOWUP_KEY, None)
     if len(fields) <= 64:
         try:
             return ReasonRequest.rapport_is_bounded_json(fields)
@@ -64,22 +58,13 @@ def with_experience(rapport: RapportT, experience: Experience, followup_used: bo
             pass
     # A experiência confirmada continua disponível mesmo se a telemetria antiga
     # já ocupava todo o limite de transporte.
-    return {key: fields[key] for key in (EXPERIENCE_KEY, FOLLOWUP_KEY) if key in fields}
+    return {EXPERIENCE_KEY: experience}
 
 
-def advance_past_experience_question(reply: str, followup_used: bool) -> tuple[str | None, bool]:
-    parts = _SENTENCE_BREAK.split(reply.strip())
-    kept = [
-        part for part in parts
-        if not (part.endswith("?") and _EXPERIENCE_QUESTION.match(
+def asks_known_experience(reply: str) -> bool:
+    return any(
+        part.endswith("?") and _EXPERIENCE_QUESTION.match(
             re.split(r"[:,]", _plain(part))[-1].strip()
-        ))
-    ]
-    if len(kept) == len(parts):
-        return reply, followup_used
-    if not any(part.endswith("?") for part in kept):
-        if followup_used:
-            return None, True
-        kept.append(_NEXT_QUESTION)
-        followup_used = True
-    return " ".join(kept), followup_used
+        )
+        for part in _SENTENCE_BREAK.split(reply.strip())
+    )

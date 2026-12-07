@@ -29,6 +29,7 @@ import asyncio
 import json
 import os
 import re
+from time import monotonic
 from pathlib import Path
 from typing import Any, Optional
 
@@ -82,6 +83,12 @@ def build_system_prompt(req: ReasonRequest) -> str:
     playbook = req.playbook if req.playbook is not None else _read(os.environ.get("LLM_PLAYBOOK_PATH", "docs/PLAYBOOK.md"))
     facts = json.dumps(req.grounded_facts.model_dump(), ensure_ascii=False)
     rapport = json.dumps(req.rapport, ensure_ascii=False)
+    retry_instruction = (
+        "Sua primeira resposta repetiu a pergunta de experiência profissional. "
+        "Gere uma resposta nova, com uma pergunta fechada sobre outro ponto relevante "
+        "para o produto e o estágio atuais.\n"
+        if req._qualification_retry else ""
+    )
     return (
         f"{soul}\n\n{playbook}\n\n"
         "== FATOS DA CONTA (a UNICA fonte de fato) ==\n"
@@ -94,6 +101,7 @@ def build_system_prompt(req: ReasonRequest) -> str:
         "Se professional_experience for beginner ou experienced, a experiência "
         "profissional já foi confirmada pelo cliente. Use-a para adaptar a técnica "
         "e faça uma pergunta fechada sobre outro ponto útil, sem perguntar pela experiência de novo.\n"
+        f"{retry_instruction}"
         "Responda SO com um objeto JSON valido (nada fora dele), com estas chaves:\n"
         '{"response_text": "<a fala final ao cliente: curta, natural, pt-BR, '
         'terminando com uma pergunta fechada que avanca a venda>", '
@@ -236,6 +244,14 @@ def llm_generate(req: ReasonRequest) -> GeneratedTurn:
 
 
 async def _llm_generate(req: ReasonRequest) -> GeneratedTurn:
+    now = monotonic()
+    if req._provider_deadline is None:
+        remaining = LLM_TIMEOUT_SECONDS
+        req._provider_deadline = now + remaining
+    else:
+        remaining = req._provider_deadline - now
+        if remaining <= 0:
+            return GeneratedTurn(response_text="", outcome=Outcome.ESCALATE)
     key, base, model = llm_settings()
     payload = {
         "model": model,
@@ -252,7 +268,7 @@ async def _llm_generate(req: ReasonRequest) -> GeneratedTurn:
     # transitorio tambem ESCALA. Pre-checks de config (chave/HTTPS) ja levantaram
     # acima, de proposito (erro de deploy).
     try:
-        async with asyncio.timeout(LLM_TIMEOUT_SECONDS), httpx.AsyncClient(timeout=90) as client:
+        async with asyncio.timeout(remaining), httpx.AsyncClient(timeout=90) as client:
             for attempt in range(len(_BACKOFF_SECONDS) + 1):
                 try:
                     resp = await client.post(f"{base}/chat/completions", headers=headers, json=payload)

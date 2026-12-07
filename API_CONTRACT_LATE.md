@@ -152,10 +152,9 @@ O serviço HTTP não mantém um banco de conversas.
 A engine extrai `professional_experience` de declarações explícitas da
 mensagem atual e devolve somente a categoria normalizada em `rapport`. O
 consumidor pode reapresentar o `rapport` do último turno entregue. Se o
-modelo repetir a pergunta sobre experiência, a engine mantém uma pergunta
-nova da própria resposta ou oferece outra pergunta fechada uma vez,
-marcada por `qualification_followup_used`. Se o modelo repetir a pergunta
-sem avançar depois disso, a engine devolve `escalate`.
+modelo repetir a pergunta sobre experiência, a engine pede uma nova resposta
+ao modelo dentro do mesmo orçamento de tempo. A nova resposta passa pelo gate
+financeiro. A engine devolve `escalate` se o modelo não avançar.
 
 ## 7. Validação da integração
 

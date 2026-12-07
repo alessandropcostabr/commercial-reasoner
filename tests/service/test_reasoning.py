@@ -114,31 +114,34 @@ def test_bant_explicito_do_gerador_tem_prioridade():
 
 def test_qualificacao_confirmada_avanca_e_nao_volta_a_perguntar_experiencia():
     first = _req().model_copy(update={"message": "Estou começando do zero na área.", "rapport": None})
+    calls = []
+    new_question = "Quer saber como são as aulas?"
 
     def answer_with_progress(current):
         assert current.rapport["professional_experience"] == "beginner"
         assert current.history == []
+        calls.append(current._qualification_retry)
         return GeneratedTurn(
-            response_text="Entendi. Você já tem experiência profissional ou está começando do zero?",
-            technique=Technique.SPIN,
+            response_text=new_question if current._qualification_retry
+            else "Entendi. Você já tem experiência profissional ou está começando do zero?",
+            technique=Technique.CHALLENGER if current._qualification_retry else Technique.SPIN,
             outcome=Outcome.CONTINUE,
         )
 
     envelope = reason(first, generate=answer_with_progress)
-    assert envelope.rapport == {"professional_experience": "beginner", "qualification_followup_used": True}
-    assert envelope.response_text == (
-        "Entendi. Você prefere entender como funciona ou conversar sobre o próximo passo?"
-    )
+    assert calls == [False, True]
+    assert envelope.rapport == {"professional_experience": "beginner"}
+    assert envelope.response_text == new_question
+    assert envelope.technique is Technique.CHALLENGER
 
     followup = first.model_copy(update={
         "message": "Tenho contato com animais em casa.", "rapport": envelope.rapport,
     })
-    new_question = "Quer saber como são as aulas?"
-    later = reason(followup, generate=_gen(new_question))
+    later = reason(followup, generate=answer_with_progress)
     assert later.rapport == envelope.rapport
     assert later.response_text == new_question
 
-    repeats_again = reason(followup, generate=answer_with_progress)
+    repeats_again = reason(followup, generate=_gen("Você está começando do zero na área?"))
     assert repeats_again.outcome is Outcome.ESCALATE
     assert repeats_again.response_text == "Vou encaminhar para a equipe."
 
@@ -148,10 +151,10 @@ def test_experiencia_usa_declaracao_explicita_e_preserva_cotacao_e_pergunta_nova
         "message": "Já trabalho na área.",
         "rapport": {"professional_experience": "beginner", "heat": "quente"},
     })
-    reply = "À vista fica R$ 1.000. Você é iniciante? Quer que eu explique as opções de pagamento?"
+    reply = "À vista fica R$ 1.000. Quer que eu explique as opções de pagamento?"
     envelope = reason(request, generate=_gen(reply, rapport={"heat": "quente"}))
     assert envelope.rapport == {"professional_experience": "experienced", "heat": "quente"}
-    assert envelope.response_text == "À vista fica R$ 1.000. Quer que eu explique as opções de pagamento?"
+    assert envelope.response_text == reply
     assert envelope.commitment_category is CommitmentCategory.PRECO
     assert envelope.outcome is Outcome.CONTINUE
 
@@ -172,6 +175,19 @@ def test_pergunta_repetida_nao_desativa_escalacao_financeira():
     assert envelope.response_text == "Vou encaminhar para a equipe."
 
 
+def test_nova_geracao_passa_de_novo_pelo_gate_financeiro():
+    request = _req().model_copy(update={"message": "Começando do zero."})
+
+    def generate(current):
+        if current._qualification_retry:
+            return _gen("Fica R$ 1.500. Quer conhecer as opções?")(current)
+        return _gen("Você é iniciante?")(current)
+
+    envelope = reason(request, generate=generate)
+    assert envelope.outcome is Outcome.ESCALATE
+    assert envelope.response_text == "Vou encaminhar para a equipe."
+
+
 @pytest.mark.parametrize(("message", "expected"), [
     ("Já trabalho na área há cinco anos. Quero saber como funciona.", "experienced"),
     ("Estou começando do zero na área. Como funciona?", "beginner"),
@@ -188,7 +204,7 @@ def test_captura_declaracao_no_meio_da_conversa_sem_inferir(message, expected):
 def test_pergunta_nova_pode_usar_experiencia_ja_confirmada():
     request = _req().model_copy(update={
         "message": "Pode me falar dos horários?",
-        "rapport": {"professional_experience": "experienced", "qualification_followup_used": True},
+        "rapport": {"professional_experience": "experienced"},
     })
     reply = "Como você já tem experiência profissional, prefere aulas noturnas?"
     envelope = reason(request, generate=_gen(reply))

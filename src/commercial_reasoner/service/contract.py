@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Literal, Optional, Union
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator
 
 # Namespace fixo para uuid5 -> event_id deterministico por correlation_token.
 # Deterministico = idempotente: um retry do LATE (mesmo token) produz o MESMO
@@ -101,6 +101,9 @@ class GroundedFacts(StrictContractModel):
 
 
 class ReasonRequest(StrictContractModel):
+    _qualification_retry: bool = PrivateAttr(default=False)
+    _provider_deadline: float | None = PrivateAttr(default=None)
+
     correlation_token: str = Field(min_length=1, max_length=36)
     message: str = Field(min_length=1, max_length=4096)
     history: list[Turn] = Field(default_factory=list, max_length=20)
