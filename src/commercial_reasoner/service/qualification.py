@@ -9,6 +9,7 @@ from .contract import RapportT, ReasonRequest
 
 Experience = Literal["beginner", "experienced"]
 EXPERIENCE_KEY = "professional_experience"
+GOAL_ASKED_KEY = "goal_question_asked"
 
 _BEGINNER = re.compile(
     r"(?:(?:estou|to) )?comecando do zero(?: (?:na|nessa) area)?"
@@ -26,6 +27,13 @@ _EXPERIENCE_QUESTION = re.compile(
     r"|ja (?:trabalha|trabalhou|atua|atuou) (?:com|na|nessa)"
     r"|(?:e|se considera) iniciante)\b"
 )
+_GOAL_QUESTION = re.compile(
+    r"\b(?:qual (?:e )?(?:o )?seu objetivo|o que (?:te|voce) (?:trouxe|busca))\b"
+    r"|\b(?:conhecer|explorar|entender) (?:a|essa) (?:area|profissao|carreira)\b"
+    r"|\b(?:por lazer|por diversao|por hobby|(?:prestar|oferecer) (?:um )?servicos?)\b"
+    r"|\b(?:trabalhar|buscar (?:trabalho|emprego)) (?:na|nessa) area\b"
+)
+_QUESTION_INVITATION = re.compile(r"\bme (?:conta|diz|conte|diga) (?:se|qual|o que)\b")
 _SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+|\n+")
 _CONFIRMATION_TAG = re.compile(r",\s*(?:certo|correto|confere|ne|nao e|ou nao)\s*\?$")
 
@@ -60,19 +68,34 @@ def stated_experience(message: str) -> Experience | None:
     return found.pop() if len(found) == 1 else None
 
 
-def with_experience(rapport: RapportT, experience: Experience) -> RapportT:
+def goal_asked_in(rapport: RapportT) -> bool:
+    return isinstance(rapport, dict) and rapport.get(GOAL_ASKED_KEY) is True
+
+
+def with_qualification(rapport: RapportT, experience: Experience | None, goal_asked: bool) -> RapportT:
+    if not isinstance(rapport, dict) and experience is None and not goal_asked:
+        return rapport
+
     fields = dict(rapport) if isinstance(rapport, dict) else {}
+    fields.pop(EXPERIENCE_KEY, None)
+    fields.pop(GOAL_ASKED_KEY, None)
     if isinstance(rapport, (int, float)):
         fields["score"] = rapport
-    fields[EXPERIENCE_KEY] = experience
+
+    progress = {}
+    if experience is not None:
+        progress[EXPERIENCE_KEY] = experience
+    if goal_asked:
+        progress[GOAL_ASKED_KEY] = True
+    fields.update(progress)
+
     if len(fields) <= 64:
         try:
             return ReasonRequest.rapport_is_bounded_json(fields)
         except ValueError:
             pass
-    # A experiência confirmada continua disponível mesmo se a telemetria antiga
-    # já ocupava todo o limite de transporte.
-    return {EXPERIENCE_KEY: experience}
+    # Preserva o progresso se a telemetria antiga exceder o limite.
+    return progress
 
 
 def asks_known_experience(reply: str) -> bool:
@@ -81,5 +104,14 @@ def asks_known_experience(reply: str) -> bool:
             continue
         question = _CONFIRMATION_TAG.sub("?", _plain(sentence))
         if _EXPERIENCE_QUESTION.match(re.split(r"[:,]", question)[-1].strip()):
+            return True
+    return False
+
+
+def asks_goal_question(reply: str) -> bool:
+    """Reconhece formulações frequentes mesmo se a avaliação omitir o tópico."""
+    for sentence in _SENTENCE_BREAK.split(reply.strip()):
+        text = _plain(sentence)
+        if _GOAL_QUESTION.search(text) and (sentence.endswith("?") or _QUESTION_INVITATION.search(text)):
             return True
     return False

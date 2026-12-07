@@ -101,7 +101,7 @@ class GroundedFacts(StrictContractModel):
 
 
 class ReasonRequest(StrictContractModel):
-    _qualification_retry: bool = PrivateAttr(default=False)
+    _retry_reason: Literal["experience", "goal", "unsupported"] | None = PrivateAttr(default=None)
     _provider_deadline: float | None = PrivateAttr(default=None)
 
     correlation_token: str = Field(min_length=1, max_length=36)

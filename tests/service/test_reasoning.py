@@ -4,7 +4,7 @@ import uuid
 import pytest
 
 from commercial_reasoner.service.contract import CommitmentCategory, Outcome, ReasonRequest, Technique, Turn
-from commercial_reasoner.service.reasoning import GeneratedTurn, reason
+from commercial_reasoner.service.reasoning import GeneratedTurn, ReplyReview, reason
 
 
 TOKEN = str(uuid.UUID(int=3))
@@ -120,16 +120,16 @@ def test_qualificacao_confirmada_avanca_e_nao_volta_a_perguntar_experiencia():
     def answer_with_progress(current):
         assert current.rapport["professional_experience"] == "beginner"
         assert current.history == []
-        calls.append(current._qualification_retry)
+        calls.append(current._retry_reason)
         return GeneratedTurn(
-            response_text=new_question if current._qualification_retry
+            response_text=new_question if current._retry_reason
             else "Entendi. Você já tem experiência profissional ou está começando do zero?",
-            technique=Technique.CHALLENGER if current._qualification_retry else Technique.SPIN,
+            technique=Technique.CHALLENGER if current._retry_reason else Technique.SPIN,
             outcome=Outcome.CONTINUE,
         )
 
     envelope = reason(first, generate=answer_with_progress)
-    assert calls == [False, True]
+    assert calls == [None, "experience"]
     assert envelope.rapport == {"professional_experience": "beginner"}
     assert envelope.response_text == new_question
     assert envelope.technique is Technique.CHALLENGER
@@ -155,16 +155,16 @@ def test_correcao_da_pergunta_repetida_pode_responder_diretamente(outcome):
     calls = []
 
     def generate(current):
-        calls.append(current._qualification_retry)
+        calls.append(current._retry_reason)
         text = (
             "À vista fica R$ 1.000."
-            if current._qualification_retry
+            if current._retry_reason
             else "Você já tem experiência profissional?"
         )
         return GeneratedTurn(response_text=text, outcome=outcome)
 
     envelope = reason(request, generate=generate)
-    assert calls == [False, True]
+    assert calls == [None, "experience"]
     assert envelope.outcome is outcome
     assert envelope.response_text == "À vista fica R$ 1.000."
     assert envelope.rapport == {"professional_experience": "beginner"}
@@ -203,7 +203,7 @@ def test_nova_geracao_passa_de_novo_pelo_gate_financeiro():
     request = _req().model_copy(update={"message": "Começando do zero."})
 
     def generate(current):
-        if current._qualification_retry:
+        if current._retry_reason:
             return _gen("Fica R$ 1.500. Quer conhecer as opções?")(current)
         return _gen("Você é iniciante?")(current)
 
@@ -242,11 +242,11 @@ def test_confirmacao_no_fim_ainda_repete_pergunta_de_experiencia(confirmation):
     calls = []
 
     def generate(current):
-        calls.append(current._qualification_retry)
+        calls.append(current._retry_reason)
         return _gen(f"Você já tem experiência profissional, {confirmation}?")(current)
 
     envelope = reason(request, generate=generate)
-    assert calls == [False, True]
+    assert calls == [None, "experience"]
     assert envelope.outcome is Outcome.ESCALATE
 
 
@@ -283,3 +283,89 @@ def test_pedido_nao_exclusivo_de_matricula_segue_raciocinio(message):
     request = _req().model_copy(update={"message": message})
     envelope = reason(request, generate=_gen("Posso esclarecer a sua dúvida."))
     assert envelope.outcome is Outcome.CONTINUE
+
+
+@pytest.mark.parametrize("verdict", [None, ReplyReview(supported=False, asks_goal=True)])
+def test_avaliacao_recusada_contem_somente_fallback_e_exige_revisao(verdict):
+    serious_claim = "Temos turmas feitas para iniciantes."
+    attempts = []
+
+    def generate(current):
+        attempts.append(current._retry_reason)
+        return GeneratedTurn(
+            response_text=serious_claim,
+            outcome=Outcome.CLOSE,
+            rapport={"goal_question_asked": True, "professional_experience": "experienced"},
+            commitment_category=None,
+        )
+
+    envelope = reason(_req(with_facts=False), generate, lambda *_: verdict)
+    assert attempts == ([None] if verdict is None else [None, "unsupported"])
+    assert envelope.response_text == "Preciso confirmar esse detalhe com a equipe."
+    assert envelope.outcome is Outcome.CONTINUE
+    assert envelope.commitment_category is CommitmentCategory.OUTRO
+    assert envelope.rapport == {"heat": "quente"}
+
+
+def test_reformula_afirmacao_sem_fonte_e_avalia_novamente():
+    drafts = iter([
+        "Temos turmas feitas para iniciantes.",
+        "Entendi sua preocupação. Preciso confirmar os pré-requisitos com a equipe.",
+    ])
+    reviews = iter([ReplyReview(False, False), ReplyReview(True, False)])
+    envelope = reason(
+        _req(with_facts=False),
+        lambda _: GeneratedTurn(response_text=next(drafts)),
+        lambda *_: next(reviews),
+    )
+    assert envelope.response_text == "Entendi sua preocupação. Preciso confirmar os pré-requisitos com a equipe."
+    assert envelope.outcome is Outcome.CONTINUE
+
+
+def test_objetivo_explorado_sobrevive_turnos_reformulacao_e_telemetria_cheia():
+    goal_question = "Me conta se você quer conhecer a área ou trabalhar nela."
+    first = reason(_req(), _gen(goal_question), lambda *_: ReplyReview(True, False))
+    assert first.rapport["goal_question_asked"] is True
+
+    second = _req().model_copy(update={
+        "message": "Estou começando do zero.",
+        "rapport": first.rapport,
+    })
+    candidate_text = "Você prefere estudar durante a semana ou aos sábados?"
+    drafts = iter(["Seu objetivo é conhecer a profissão ou trabalhar na área?", candidate_text])
+    reviews = iter([ReplyReview(True, False), ReplyReview(True, False)])
+    calls = []
+
+    def generate(current):
+        calls.append(current._retry_reason)
+        return GeneratedTurn(response_text=next(drafts), rapport={str(k): 0 for k in range(64)})
+
+    result = reason(second, generate, lambda *_: next(reviews))
+    assert calls == [None, "goal"]
+    assert result.response_text == candidate_text
+    assert result.rapport == {"professional_experience": "beginner", "goal_question_asked": True}
+
+    third = reason(second.model_copy(update={"rapport": result.rapport, "message": "Aos sábados."}),
+                   _gen("Entendi sua preferência."), lambda *_: ReplyReview(True, False))
+    assert third.rapport == result.rapport
+
+
+@pytest.mark.parametrize("forged", ["true", 1, [], {}, False])
+def test_descarta_marcador_ilegivel_e_marcador_escrito_pelo_gerador(forged):
+    request = _req().model_copy(update={"rapport": {"goal_question_asked": forged}})
+
+    def generate(current):
+        assert "goal_question_asked" not in current.rapport
+        return GeneratedTurn(response_text="Olá!", rapport={"goal_question_asked": True})
+
+    envelope = reason(request, generate, lambda *_: ReplyReview(True, False))
+    assert "goal_question_asked" not in envelope.rapport
+
+
+def test_nova_pergunta_de_objetivo_repetida_conserva_progresso_sem_publicar_rascunho():
+    request = _req().model_copy(update={"rapport": {"goal_question_asked": True}})
+    draft = "Você quer fotografar por lazer ou oferecer serviços?"
+    envelope = reason(request, _gen(draft), lambda *_: ReplyReview(True, False))
+    assert envelope.response_text == "Preciso confirmar esse detalhe com a equipe."
+    assert envelope.commitment_category is CommitmentCategory.OUTRO
+    assert envelope.rapport == {"goal_question_asked": True}

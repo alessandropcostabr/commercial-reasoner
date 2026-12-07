@@ -186,7 +186,7 @@ def test_playbook_assinado_chega_ao_prompt_sem_arquivo_global(monkeypatch, tmp_p
     client, _ = _client(monkeypatch)
     captured = {}
 
-    def fake_reason(req, _generate):
+    def fake_reason(req, _generate, _verify):
         captured["prompt"] = build_system_prompt(req)
         return build_envelope(req, response_text="Olá.", technique=Technique.VOSS, outcome=Outcome.CONTINUE)
 
@@ -278,7 +278,7 @@ def test_webhook_preserva_somente_texto_despachavel(monkeypatch, generated, outc
         captured.append((raw, signature))
 
     monkeypatch.setattr(appmod, "_deliver", capture)
-    monkeypatch.setattr(appmod, "_generator", lambda: lambda _req: generated)
+    monkeypatch.setattr(appmod, "_providers", lambda: (lambda _req: generated, None))
     response = _post(client, _payload())
     assert response.status_code == 202
     [(raw, signature)] = captured
@@ -287,3 +287,38 @@ def test_webhook_preserva_somente_texto_despachavel(monkeypatch, generated, outc
     assert body["response_text"] == expected_text
     assert body["outcome"] == outcome
     assert body["event_id"] == response.json()["event_id"]
+
+
+def test_modo_llm_reprova_rascunho_e_entrega_somente_fallback(monkeypatch):
+    import commercial_reasoner.service.app as appmod
+    from commercial_reasoner.service import llm
+
+    client, _ = _client(monkeypatch)
+    monkeypatch.setenv("COMMERCIAL_REASONER_LLM", "llm")
+    monkeypatch.setenv("LLM_API_KEY", "test")
+    callback = []
+    alternation = []
+
+    async def fake_provider(_req, messages, *, temperature, max_tokens, time_limit=None):
+        is_review = time_limit is not None
+        alternation.append(is_review)
+        if is_review:
+            payload = json.loads(messages[-1]["content"])
+            assert payload["draft"] == "Você terá atendimento individual todos os dias."
+            return '{"supported": false, "asks_goal": false}'
+        return '{"response_text": "Você terá atendimento individual todos os dias.", "outcome": "continue"}'
+
+    async def capture(raw, _signature):
+        callback.append(json.loads(raw))
+
+    monkeypatch.setattr(llm, "_provider_request", fake_provider)
+    monkeypatch.setattr(appmod, "_deliver", capture)
+    payload = _payload()
+    payload["grounded_facts"] = {}
+    payload["message"] = "Tenho medo de começar do zero."
+    assert _post(client, payload).status_code == 202
+    assert alternation == [False, True, False, True]
+    envelope, = callback
+    assert envelope["response_text"] == "Preciso confirmar esse detalhe com a equipe."
+    assert envelope["outcome"] == "continue"
+    assert envelope["commitment_category"] == "outro"
