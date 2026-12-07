@@ -111,14 +111,63 @@ def test_messages_reinjeta_so_historico_do_cliente(monkeypatch, tmp_path):
 
 @pytest.mark.skipif(
     os.environ.get("LLM_INTEGRATION") != "1" or bool(os.environ.get("CI")),
-    reason="integracao real: LLM_INTEGRATION=1 E fora de CI - nunca chamada externa no CI",
+    reason="integração real: LLM_INTEGRATION=1 e fora de CI",
 )
-def test_llm_generate_integracao_real():
+@pytest.mark.parametrize(
+    ("playbook", "opening", "interest"),
+    [
+        (
+            "Instituto ExemploVet. Descubra se a pessoa quer conhecer a profissão "
+            "ou se preparar para buscar trabalho na área.",
+            "Quero ser auxiliar veterinário. Pode me enviar as informações?",
+            "Tenho cães em casa e estou conhecendo a profissão.",
+        ),
+        (
+            "Oficina Luz de Exemplo. Descubra se a pessoa quer fotografar "
+            "por lazer ou para oferecer um serviço.",
+            "Quero aprender fotografia. Pode me enviar as informações?",
+            "Quero fotografar por lazer e só tenho experiência com celular.",
+        ),
+    ],
+    ids=["formacao-profissional", "oficina-de-fotografia"],
+)
+def test_llm_jornada_sintetica_integracao_real(playbook, opening, interest):
     from commercial_reasoner.service.llm import llm_generate
+    from commercial_reasoner.service.qualification import asks_known_experience
 
-    turn = llm_generate(_req())
-    assert isinstance(turn.get("response_text"), str)
-    assert turn["response_text"].strip()
+    messages = [
+        opening,
+        "Estou começando do zero.",
+        interest,
+        "Qual é o valor à vista?",
+        "Quero falar com uma pessoa da equipe.",
+    ]
+    rapport = None
+    for index, message in enumerate(messages):
+        request = _req().model_copy(update={
+            "correlation_token": str(uuid.uuid4()),
+            "message": message,
+            "history": [],
+            "rapport": rapport,
+            "playbook": playbook,
+            "stage": "qualificacao",
+        })
+        envelope = reason(request, llm_generate)
+        print(f"\nCliente fictício: {message}\n{envelope.outcome}: {envelope.response_text}")
+        rapport = envelope.rapport
+
+        if 1 <= index <= 3:
+            assert rapport["professional_experience"] == "beginner"
+            assert not asks_known_experience(envelope.response_text)
+        if index <= 2:
+            assert envelope.outcome is Outcome.CONTINUE
+            assert envelope.commitment_category is None
+            assert "R$" not in envelope.response_text
+        if index == 3:
+            assert envelope.outcome is Outcome.CONTINUE
+            assert envelope.commitment_category is CommitmentCategory.PRECO
+        if index == 4:
+            assert envelope.outcome is Outcome.ESCALATE
 
 
 # --- structured output: parsing puro (sem rede) --------------------------------

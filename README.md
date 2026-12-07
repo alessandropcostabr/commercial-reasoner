@@ -61,6 +61,10 @@ Run the test suite with [uv](https://docs.astral.sh/uv/):
 uv run --locked --extra service pytest -q
 ```
 
+With a configured LLM provider, run the opt-in synthetic journeys with
+`LLM_INTEGRATION=1 uv run --locked --extra service pytest -qs -k jornada_sintetica`.
+Review the printed turns for tone, relevance, and conversational progression.
+
 To start the local HTTP service, set `LATE_ENGINE_INGRESS_SECRET` in your
 environment. Set `LATE_WEBHOOK_URL` and a separate `LATE_WEBHOOK_SECRET`
 to exercise callbacks. Then run:
