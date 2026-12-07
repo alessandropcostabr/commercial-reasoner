@@ -12,19 +12,22 @@ EXPERIENCE_KEY = "professional_experience"
 FOLLOWUP_KEY = "qualification_followup_used"
 
 _BEGINNER = re.compile(
-    r"(?:eu )?(?:(?:(?:estou|to) )?comecando do zero(?: (?:na|nessa) area)?"
+    r"(?:(?:estou|to) )?comecando do zero(?: (?:na|nessa) area)?"
     r"|sou iniciante(?: na area)?|nao tenho experiencia(?: profissional| na area)?"
-    r"|nunca trabalhei (?:na area|com animais))"
+    r"|nunca trabalhei (?:na area|com animais)"
 )
 _EXPERIENCED = re.compile(
-    r"(?:eu )?(?:ja )?(?:trabalho (?:na area|com animais)"
+    r"(?:ja )?(?:trabalho (?:na area|com animais)"
     r"|tenho experiencia (?:profissional(?: na area)?|na area|trabalhando com animais))"
+    r"(?: ha (?:\d+|um|dois|tres|quatro|cinco|seis|sete|oito|nove|dez) (?:mes(?:es)?|anos?))?"
 )
 _EXPERIENCE_QUESTION = re.compile(
-    r"\b(?:comec\w* do zero|experiencia (?:profissional|na area|trabalhando)"
-    r"|ja (?:trabalha(?: com| na)|atua(?: com| na)|tem (?:alguma )?experiencia)"
-    r"|(?:tem|teve) (?:alguma )?experiencia|(?:e|se considera) iniciante)\b"
+    r"^(?:ou )?(?:voce )?(?:(?:(?:esta|ta) )?comec\w* do zero"
+    r"|(?:ja )?(?:tem|teve|possui) (?:alguma )?experiencia"
+    r"|ja (?:trabalha|trabalhou|atua|atuou) (?:com|na|nessa)"
+    r"|(?:e|se considera) iniciante)\b"
 )
+_SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+|\n+")
 _NEXT_QUESTION = "Você prefere entender como funciona ou conversar sobre o próximo passo?"
 
 
@@ -34,12 +37,15 @@ def experience_in(rapport: RapportT) -> Experience | None:
 
 
 def stated_experience(message: str) -> Experience | None:
-    text = " ".join(_plain(message).strip().rstrip(".!").split())
-    if _BEGINNER.fullmatch(text):
-        return "beginner"
-    if _EXPERIENCED.fullmatch(text):
-        return "experienced"
-    return None
+    found: set[Experience] = set()
+    for part in _SENTENCE_BREAK.split(message.strip()):
+        text = " ".join(_plain(part).rstrip(".!").split())
+        text = text.removeprefix("na verdade, ").removeprefix("eu ")
+        if _BEGINNER.fullmatch(text):
+            found.add("beginner")
+        elif _EXPERIENCED.fullmatch(text):
+            found.add("experienced")
+    return found.pop() if len(found) == 1 else None
 
 
 def with_experience(rapport: RapportT, experience: Experience, followup_used: bool) -> RapportT:
@@ -62,10 +68,12 @@ def with_experience(rapport: RapportT, experience: Experience, followup_used: bo
 
 
 def advance_past_experience_question(reply: str, followup_used: bool) -> tuple[str | None, bool]:
-    parts = re.split(r"(?<=[.!?])\s+|\n+", reply.strip())
+    parts = _SENTENCE_BREAK.split(reply.strip())
     kept = [
         part for part in parts
-        if not (part.endswith("?") and _EXPERIENCE_QUESTION.search(_plain(part)))
+        if not (part.endswith("?") and _EXPERIENCE_QUESTION.match(
+            re.split(r"[:,]", _plain(part))[-1].strip()
+        ))
     ]
     if len(kept) == len(parts):
         return reply, followup_used

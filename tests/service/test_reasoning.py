@@ -1,6 +1,8 @@
 """Fase 1 - loader + gate ligados no /reason: dinheiro errado -> escala."""
 import uuid
 
+import pytest
+
 from commercial_reasoner.service.contract import CommitmentCategory, Outcome, ReasonRequest, Technique, Turn
 from commercial_reasoner.service.reasoning import GeneratedTurn, reason
 
@@ -168,3 +170,27 @@ def test_pergunta_repetida_nao_desativa_escalacao_financeira():
     envelope = reason(request, generate=_gen(reply))
     assert envelope.outcome is Outcome.ESCALATE
     assert envelope.response_text == "Vou encaminhar para a equipe."
+
+
+@pytest.mark.parametrize(("message", "expected"), [
+    ("Já trabalho na área há cinco anos. Quero saber como funciona.", "experienced"),
+    ("Estou começando do zero na área. Como funciona?", "beginner"),
+    ("Se eu já trabalho na área, posso fazer o curso?", None),
+    ("Já trabalho na área?", None),
+    ("Já trabalho na área. Estou começando do zero.", None),
+])
+def test_captura_declaracao_no_meio_da_conversa_sem_inferir(message, expected):
+    request = _req().model_copy(update={"message": message, "rapport": {"heat": "morno"}})
+    envelope = reason(request, generate=_gen("Quer conhecer a formação?"))
+    assert envelope.rapport.get("professional_experience") == expected
+
+
+def test_pergunta_nova_pode_usar_experiencia_ja_confirmada():
+    request = _req().model_copy(update={
+        "message": "Pode me falar dos horários?",
+        "rapport": {"professional_experience": "experienced", "qualification_followup_used": True},
+    })
+    reply = "Como você já tem experiência profissional, prefere aulas noturnas?"
+    envelope = reason(request, generate=_gen(reply))
+    assert envelope.outcome is Outcome.CONTINUE
+    assert envelope.response_text == reply
