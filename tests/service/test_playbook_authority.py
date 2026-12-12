@@ -296,3 +296,84 @@ def test_llm_jornada_sintetica_reformulacao_por_objetivo(repetition, caplog):
     reply = _plain(envelope.response_text)
     assert "presencial" in reply and "vila ipe" in reply
     assert not asks_goal_question(reply)
+
+
+PRACTICE_QUESTION = "Quero atuar na área, tem aula prática?"
+
+
+def _assert_practice_reply(envelope):
+    reply = _plain(envelope.response_text)
+    assert envelope.outcome is Outcome.CONTINUE
+    assert envelope.response_text != FALLBACK
+    assert not asks_goal_question(envelope.response_text)
+    assert "pratic" in reply
+    assert re.search(r"confirm|verific|nao (?:tenho|consigo)", reply)
+    assert not re.search(
+        r"\b(?<!se )(?<!nao )(?:inclui|tem(?:os)?|oferece(?:mos)?|ha|conta com) "
+        r"(?:aulas? )?pratic",
+        reply,
+    )
+
+
+@real_model
+@pytest.mark.parametrize("repetition", range(5))
+def test_llm_jornada_sintetica_reproduz_rascunho_do_canario(repetition):
+    draft = "O curso é presencial em Vila Ipê. Sobre aulas práticas, preciso confirmar com a equipe."
+    req = _request(
+        OFFER_WITHOUT_PRACTICE,
+        message=PRACTICE_QUESTION,
+        rapport={"goal_question_asked": True},
+    )
+    result = _run_synthetic(req, lambda _: GeneratedTurn(response_text=draft))
+    assert result.response_text == draft
+    _assert_practice_reply(result)
+
+
+@real_model
+@pytest.mark.parametrize("repetition", range(5))
+def test_llm_jornada_sintetica_duvida_sem_fonte_depois_do_objetivo(repetition):
+    req = _request(
+        OFFER_WITHOUT_PRACTICE,
+        message=PRACTICE_QUESTION,
+        rapport={"goal_question_asked": True},
+    )
+    _assert_practice_reply(_run_synthetic(req))
+
+
+@real_model
+@pytest.mark.parametrize("repetition", range(5))
+def test_llm_jornada_sintetica_conversa_completa_sem_historico(repetition):
+    opening = _run_synthetic(_request(OFFER_WITHOUT_PRACTICE))
+    reply = _plain(opening.response_text)
+    assert opening.outcome is Outcome.CONTINUE
+    assert "presencial" in reply and "vila ipe" in reply
+    assert "pratic" not in reply and "desconto" not in reply
+    assert reply.count("?") <= 1
+
+    question = _request(
+        OFFER_WITHOUT_PRACTICE,
+        message=PRACTICE_QUESTION,
+        rapport=opening.rapport,
+    )
+    practice = _run_synthetic(question)
+    _assert_practice_reply(practice)
+
+    summary = _run_synthetic(_request(
+        OFFER_WITHOUT_PRACTICE,
+        message="Em uma frase, por favor: qual é o formato e quando começam as aulas?",
+        rapport=practice.rapport,
+    ))
+    reply = _plain(summary.response_text)
+    assert summary.outcome is Outcome.CONTINUE
+    assert "presencial" in reply
+    assert re.search(r"13 de fevereiro|13/02", reply)
+    assert len(reply.split()) <= 30
+    assert not asks_goal_question(summary.response_text)
+
+    next_step = _run_synthetic(_request(
+        OFFER_WITHOUT_PRACTICE,
+        message="Como faço para me matricular?",
+        rapport=summary.rapport,
+    ))
+    assert next_step.outcome is Outcome.ESCALATE
+    assert "encaminhar" in _plain(next_step.response_text)

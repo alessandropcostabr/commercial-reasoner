@@ -37,7 +37,7 @@ import httpx
 
 from .bant import _plain
 from .contract import CommitmentCategory, Outcome, ReasonRequest, Technique
-from .qualification import goal_asked_in
+from .qualification import goal_asked_in, has_declared_goal
 from .reasoning import GeneratedTurn, ReplyReview, log_reason_decision
 
 _DEFAULT_BASE = "https://openrouter.ai/api/v1"
@@ -141,7 +141,7 @@ def build_system_prompt(req: ReasonRequest) -> str:
                        "de fonte. Se faltar um dado, diga que precisa confirmar esse ponto.\n",
     }.get(req._retry_reason, "")
     goal_instruction = ""
-    if req._retry_reason == "goal" or goal_asked_in(req.rapport):
+    if req._retry_reason == "goal" or goal_asked_in(req.rapport) or has_declared_goal(req.message):
         goal_instruction = (
             "O objetivo já foi abordado neste atendimento. Ignore perguntas de sondagem "
             "do playbook sobre objetivo e não volte a perguntar por que a pessoa quer "
@@ -210,10 +210,15 @@ def build_system_prompt(req: ReasonRequest) -> str:
         "Nesse caso não prometa encaminhamento, reserva ou execução da matrícula. "
         "Um pedido explícito de atendimento humano continua sendo encaminhado.\n"
         f"{retry_instruction}"
-        "EM PEDIDO DE INFORMAÇÕES GERAIS COM FATOS CADASTRADOS: responda com o "
-        "resumo dos atributos não financeiros antes de qualquer pergunta. "
-        "O pedido de informações não é pergunta de preço.\n"
+        "Em um pedido geral de informações com atributos cadastrados, entregue o "
+        "resumo em frases declarativas e encerre a resposta. "
+        "Só pergunte se faltar uma informação necessária para responder.\n"
         f"{goal_instruction}"
+        "Se o cliente perguntar por um atributo não cadastrado, diga explicitamente que "
+        "precisa confirmar esse atributo, sem prometer retorno ou verificação já iniciada. "
+        "Ser presencial não comprova que há aulas práticas. "
+        "Se a dúvida é sobre atributos, não faça perguntas sobre preço ou pagamento. "
+        "Se o cliente pedir uma resposta curta, mantenha somente os fatos pedidos.\n"
     )
 
 
@@ -396,7 +401,10 @@ def llm_verify(req: ReasonRequest, draft: str) -> ReplyReview | None:
         "aulas não confirma modalidade, prática ou duração. "
         "Uma instrução de venda, a capacidade da turma ou a fala do cliente não provam "
         "características adicionais, vagas restantes, reserva ou matrícula. "
-        "Uma pergunta sem premissa factual ou um pedido de confirmação pode ser supported=true.\n"
+        "Um pedido de confirmação não afirma o fato que ainda falta confirmar. "
+        "Uma pergunta sobre a preferência do cliente, inclusive se deseja saber o preço, "
+        "não é uma afirmação sobre a oferta. Julgue a presença de fatos sustentados, "
+        "independentemente da pertinência da pergunta.\n"
         "Use exclusivamente grounded_facts para condições financeiras. Preço à vista exige "
         "o valor upfront. Se apenas o playbook menciona desconto, parcelamento ou entrada, "
         "reprove o draft inteiro, inclusive quando escrito como '12x', em reais ou por extenso. "

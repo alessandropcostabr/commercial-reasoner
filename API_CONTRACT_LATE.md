@@ -170,7 +170,8 @@ pedidos explícitos reconhecidos de inscrição ou matrícula devolvem `escalate
 diretamente. Perguntas de preço e mensagens mistas seguem a avaliação usual.
 
 No modo LLM, um parecer separado avalia as afirmações do rascunho com os
-fatos verificados e identifica perguntas sobre o objetivo principal.
+fatos verificados. A detecção de perguntas sobre o objetivo principal usa
+somente o texto do rascunho.
 `rapport.goal_question_asked: true` indica que o assunto já foi explorado.
 O consumidor reapresenta a marca apenas após entregar a resposta avaliada
 e preserva o estado anterior quando substitui o texto por uma cotação.

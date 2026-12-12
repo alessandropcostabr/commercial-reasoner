@@ -122,7 +122,9 @@ def reason(
 
         review = verify(req, response_text)
         if review is not None:
-            asks_goal = review.asks_goal or asks_goal_question(response_text)
+            # A revisão recebe a fala do cliente como contexto factual. Julgue a
+            # sondagem somente no rascunho, sem herdar a intenção dessa fala.
+            asks_goal = asks_goal_question(response_text)
             if review.supported and not (goal_addressed and asks_goal):
                 goal_asked = goal_asked or asks_goal
                 log_reason_decision(req, "attempt", "accepted", attempt_started)
