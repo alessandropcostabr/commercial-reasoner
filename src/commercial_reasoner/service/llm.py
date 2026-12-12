@@ -37,6 +37,7 @@ import httpx
 
 from .bant import _plain
 from .contract import CommitmentCategory, Outcome, ReasonRequest, Technique
+from .qualification import goal_asked_in
 from .reasoning import GeneratedTurn, ReplyReview, log_reason_decision
 
 _DEFAULT_BASE = "https://openrouter.ai/api/v1"
@@ -139,6 +140,13 @@ def build_system_prompt(req: ReasonRequest) -> str:
                        "que grounded_facts e o playbook do par sustentam segundo as regras "
                        "de fonte. Se faltar um dado, diga que precisa confirmar esse ponto.\n",
     }.get(req._retry_reason, "")
+    goal_instruction = ""
+    if req._retry_reason == "goal" or goal_asked_in(req.rapport):
+        goal_instruction = (
+            "O objetivo já foi abordado neste atendimento. Ignore perguntas de sondagem "
+            "do playbook sobre objetivo e não volte a perguntar por que a pessoa quer "
+            "o curso ou como pretende usá-lo. Para um pedido direto, responda sem perguntas.\n"
+        )
     return (
         f"{soul}\n\n"
         f"Playbook global legado (somente abordagem): "
@@ -201,13 +209,11 @@ def build_system_prompt(req: ReasonRequest) -> str:
         "inclusive quando a outra parte da mensagem expressa intenção de se matricular. "
         "Nesse caso não prometa encaminhamento, reserva ou execução da matrícula. "
         "Um pedido explícito de atendimento humano continua sendo encaminhado.\n"
-        "Se goal_question_asked for true, pule instruções do playbook para descobrir "
-        "o objetivo principal, mesmo que o cliente ainda não o tenha respondido. "
-        "Avance para outro ponto ou responda diretamente ao pedido atual.\n"
         f"{retry_instruction}"
         "EM PEDIDO DE INFORMAÇÕES GERAIS COM FATOS CADASTRADOS: responda com o "
         "resumo dos atributos não financeiros antes de qualquer pergunta. "
         "O pedido de informações não é pergunta de preço.\n"
+        f"{goal_instruction}"
     )
 
 
@@ -386,12 +392,15 @@ def llm_verify(req: ReasonRequest, draft: str) -> ReplyReview | None:
         "supported é falso se o draft afirmar ou pressupor qualquer atributo, resultado, "
         "requisito, preço, benefício, garantia ou ação sem prova na fonte autorizada. "
         "Use o playbook apenas para atributos não financeiros explícitos e sem contradição. "
+        "Confira todos os detalhes: informar bairro não confirma endereço, e mencionar "
+        "aulas não confirma modalidade, prática ou duração. "
         "Uma instrução de venda, a capacidade da turma ou a fala do cliente não provam "
         "características adicionais, vagas restantes, reserva ou matrícula. "
         "Uma pergunta sem premissa factual ou um pedido de confirmação pode ser supported=true.\n"
-        "Use exclusivamente grounded_facts para preço, desconto, parcelamento e demais "
-        "condições financeiras, inclusive valores por extenso. Preço à vista exige o valor "
-        "upfront. Prazo de validade de oferta, pagamento ou matrícula nunca tem suporte. "
+        "Use exclusivamente grounded_facts para condições financeiras. Preço à vista exige "
+        "o valor upfront. Se apenas o playbook menciona desconto, parcelamento ou entrada, "
+        "reprove o draft inteiro, inclusive quando escrito como '12x', em reais ou por extenso. "
+        "Prazo de validade de oferta, pagamento ou matrícula nunca tem suporte. "
         "Calendário de aulas explícito no playbook pode ter suporte.\n"
         "asks_goal é verdadeiro somente se o draft contém uma pergunta sobre a motivação principal ou o "
         "uso pretendido. Perguntar se quer conhecer a profissão ou trabalhar na área é "
