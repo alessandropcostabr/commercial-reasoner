@@ -436,6 +436,37 @@ def test_llm_generate_2xx_malformado_escala_sem_repetir(monkeypatch, caplog, con
     assert len(calls) == 1
 
 
+@pytest.mark.parametrize(("base", "model", "limit_key", "effort"), [
+    ("https://api.openai.com/v1", "gpt-5.4-mini-2026-03-17", "max_completion_tokens", "none"),
+    ("https://api.openai.com/v1", "gpt-5.4-mini", "max_completion_tokens", "none"),
+    ("https://openrouter.ai/api/v1", "qwen/qwen3-30b-a3b-instruct-2507", "max_tokens", None),
+])
+def test_parametros_do_provedor_direto_e_do_openrouter(
+    monkeypatch, base, model, limit_key, effort,
+):
+    monkeypatch.setenv("LLM_API_KEY", "test")
+    monkeypatch.setenv("LLM_BASE_URL", base)
+    monkeypatch.setenv("LLM_MODEL", model)
+    captured = []
+
+    async def fake_post(self, url, **kwargs):
+        assert url == f"{base}/chat/completions"
+        captured.append(kwargs["json"])
+        if len(captured) == 1:
+            return _resp(200, '{"response_text":"Olá. Como posso ajudar?"}')
+        return _resp(200, '{"supported":true,"asks_goal":false}')
+
+    monkeypatch.setattr(_L.httpx.AsyncClient, "post", fake_post)
+    req = _req()
+    assert reason(req, _L.llm_generate, _L.llm_verify).response_text == "Olá. Como posso ajudar?"
+    for payload, limit, temperature in zip(captured, (500, 96), (0.4, 0)):
+        assert payload[limit_key] == limit
+        assert ({"max_tokens", "max_completion_tokens"} & payload.keys()) == {limit_key}
+        assert payload.get("reasoning_effort") == effort
+        assert payload["temperature"] == temperature
+        assert payload["model"] == model
+
+
 def test_llm_generate_4xx_escala_sem_repetir(monkeypatch):
     monkeypatch.setenv("LLM_API_KEY", "k")
     monkeypatch.setattr(_L, "_BACKOFF_SECONDS", (0, 0, 0))

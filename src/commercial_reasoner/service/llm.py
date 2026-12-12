@@ -464,9 +464,14 @@ async def _provider_request(
         "model": model,
         "messages": messages,
         "temperature": temperature,
-        "max_tokens": max_tokens,
         "response_format": {"type": "json_object"},
     }
+    if httpx.URL(base).host == "api.openai.com":
+        payload["max_completion_tokens"] = max_tokens
+        if model == "gpt-5.4-mini" or model.startswith("gpt-5.4-mini-"):
+            payload["reasoning_effort"] = "none"
+    else:
+        payload["max_tokens"] = max_tokens
     headers = {"Authorization": f"Bearer {key}", "Accept": "application/json"}
 
     try:
