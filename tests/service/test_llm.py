@@ -44,6 +44,19 @@ def test_persona_sem_exemplos_stripa_fatos():
     assert "Fatos do curso" not in out
 
 
+def test_persona_de_exemplo_do_hermes_so_fornece_o_tom():
+    soul = (
+        "# Consultora — Instituto ExemploVet (persona de exemplo)\n"
+        "O curso é presencial.\n"
+        "**Tom:** cordial e direto.\n"
+        "## Como você conduz\n"
+        "Mencione aulas práticas.\n"
+        "## Fatos do curso\n"
+        "A turma já tem 12 inscritos."
+    )
+    assert _persona_sem_exemplos(soul) == "**Tom:** cordial e direto."
+
+
 def test_system_prompt_reserva_grounded_para_financeiro_e_ignora_exemplos(monkeypatch, tmp_path):
     soul = tmp_path / "soul.md"
     soul.write_text(_SOUL, encoding="utf-8")
@@ -529,7 +542,7 @@ def test_verificacao_usa_teto_e_prazo_restante(monkeypatch, deadline, timeout):
 
     async def fake_post(self, url, **kwargs):
         messages = kwargs["json"]["messages"]
-        assert [m["role"] for m in messages] == ["system", "user", "system"]
+        assert [m["role"] for m in messages] == ["system", "user"]
         data = _L.json.loads(messages[1]["content"])
         assert data == {
             "grounded_facts": request.grounded_facts.model_dump(),
