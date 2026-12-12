@@ -41,7 +41,7 @@ Corpo JSON:
 | `message` | string 1..4096 | sim | mensagem atual do cliente |
 | `history` | até 20 `{ role: "user"\|"bot", text: string 1..1000 }` | não | contexto, nunca fonte de fato |
 | `grounded_facts` | objeto fechado (ver abaixo) | não | fatos verdadeiros da conta+setor injetados por chamada |
-| `playbook` | string UTF-8 até 2 KiB | não durante a transição | instruções da mesma configuração conta+setor; `""` suprime o playbook global |
+| `playbook` | string UTF-8 até 2 KiB | não durante a transição | atributos não financeiros e instruções da mesma configuração conta+setor; `""` suprime o playbook global |
 | `rapport` | `null`, número finito ou objeto JSON | não | objeto até 2 KiB/profundidade 3 |
 | `stage` | string 1..100 | sim | estágio de venda atual, ecoado sem validar a FSM |
 
@@ -57,11 +57,21 @@ Corpo JSON:
 > `description` é opcional até 200, e todo número é finito entre 0 e 10.000.000.
 > Booleano, string numérica, `null`, preço sem `value` e chave extra retornam 422.
 
-A engine instrui o modelo a usar os fatos verificados enviados pelo consumidor.
-`history` serve como contexto de conversa. `playbook` orienta a abordagem
-comercial. O gate determinístico confere valores financeiros e percentuais nos
-formatos suportados. Datas, vagas e outras informações textuais exigem
-validação adicional no consumidor.
+O gerador e o avaliador usam `grounded_facts` para preço, desconto,
+parcelamento e demais condições financeiras. A validade da oferta publicada
+fica a cargo do consumidor e não é informada pela engine. Atributos não
+financeiros, como modalidade, local, carga, requisitos e datas de aula, podem
+vir do `playbook` explícito do par quando estiverem cadastrados e forem
+consistentes. O avaliador trata o texto como dado, e a reformulação por objetivo
+preserva essa evidência. Capacidade da turma não estabelece vagas restantes.
+`history` serve como contexto de conversa. O playbook global legado, a persona
+e a fala do cliente não comprovam atributos da oferta.
+
+O gate determinístico confere dinheiro e percentuais nos formatos suportados.
+Valores em “reais”, número de parcelas sem `R$` e percentuais por extenso
+dependem da avaliação semântica. O consumidor aplica as regras de cotação,
+aprovação e entrega.
+
 `null`, tipo não string, UTF-8 inválido e mais de 2.048 bytes retornam 422 antes
 de criar task. A ausência do campo ainda aceita o arquivo global para callers
 antigos; o LATE novo sempre envia a chave, inclusive `""`.

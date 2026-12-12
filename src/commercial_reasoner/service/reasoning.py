@@ -10,6 +10,8 @@ que nao confere), sinaliza `outcome=escalate` -> o LATE mostra a resposta-segura
 """
 from __future__ import annotations
 
+import logging
+from time import perf_counter
 from typing import Callable, NamedTuple, Optional
 
 from ..memory import canonical_from_mapping, check_response
@@ -48,6 +50,16 @@ ReviewFn = Callable[[ReasonRequest, str], ReplyReview | None]
 _ESCALATION_TEXT = "Vou encaminhar para a equipe."
 _REVIEW_TEXT = "Preciso confirmar esse detalhe com a equipe."
 
+# Herda nível e saída do serviço Uvicorn, inclusive para decisões bem-sucedidas.
+_logger = logging.getLogger("uvicorn.error.commercial_reasoner")
+
+
+def log_reason_decision(req: ReasonRequest, step: str, decision: str, started: float) -> None:
+    _logger.info(
+        "reason_decision correlation_token=%s step=%s attempt=%d duration_ms=%.1f decision=%s",
+        req.correlation_token, step, req._attempt, (perf_counter() - started) * 1000, decision,
+    )
+
 
 class GeneratedTurn(dict):
     """Contrato do gerador: response_text (obrig.) + technique/outcome/rapport/
@@ -78,6 +90,8 @@ def reason(
     # O contrato atual não fornece uma ação verificada de matrícula.
     enrollment_requested = requests_enrollment(req.message)
     for attempt in range(2):
+        req._attempt = attempt + 1
+        attempt_started = perf_counter()
         if enrollment_requested:
             gen = GeneratedTurn(
                 response_text=_ESCALATION_TEXT,
@@ -88,16 +102,22 @@ def reason(
             gen = generate(req)
         response_text: str = gen["response_text"]
         outcome = gen.get("outcome", Outcome.CONTINUE)
-        if outcome == Outcome.ESCALATE or check_response(response_text, canonical).decision == "block":
+        if outcome == Outcome.ESCALATE:
+            break
+        gate_started = perf_counter()
+        if check_response(response_text, canonical).decision == "block":
+            log_reason_decision(req, "financial_gate", "financial_gate_block", gate_started)
             outcome = Outcome.ESCALATE
             break
         if experience is not None and asks_known_experience(response_text):
             if attempt:
+                log_reason_decision(req, "attempt", "retry_exhausted", attempt_started)
                 outcome = Outcome.ESCALATE
                 break
             req._retry_reason = "experience"
             continue
         if verify is None:
+            log_reason_decision(req, "attempt", "accepted", attempt_started)
             break
 
         review = verify(req, response_text)
@@ -105,10 +125,16 @@ def reason(
             asks_goal = review.asks_goal or asks_goal_question(response_text)
             if review.supported and not (goal_addressed and asks_goal):
                 goal_asked = goal_asked or asks_goal
+                log_reason_decision(req, "attempt", "accepted", attempt_started)
                 break
+            if review.supported:
+                log_reason_decision(req, "attempt", "goal_repetition", attempt_started)
             if not attempt:
                 req._retry_reason = "goal" if review.supported else "unsupported"
                 continue
+
+        if attempt:
+            log_reason_decision(req, "attempt", "retry_exhausted", attempt_started)
 
         # A policy do interlocutor ainda pode substituir o fallback por uma
         # cotação determinística. Sem substituição, OUTRO exige revisão.
