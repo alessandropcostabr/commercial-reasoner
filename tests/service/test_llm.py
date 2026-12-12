@@ -459,6 +459,7 @@ def test_parametros_do_provedor_direto_e_do_openrouter(
     monkeypatch.setattr(_L.httpx.AsyncClient, "post", fake_post)
     req = _req()
     assert reason(req, _L.llm_generate, _L.llm_verify).response_text == "Olá. Como posso ajudar?"
+    assert len(captured) == 2
     for payload, limit, temperature in zip(captured, (500, 96), (0.4, 0)):
         assert payload[limit_key] == limit
         assert ({"max_tokens", "max_completion_tokens"} & payload.keys()) == {limit_key}
