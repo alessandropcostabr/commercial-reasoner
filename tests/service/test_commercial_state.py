@@ -277,3 +277,35 @@ def test_extracao_recebe_interesse_e_origem_das_conversas(monkeypatch):
     assert data["other_conversations"] == [{"channel": "WABA - Clínica", "sector": "Clínica",
                                             "customer_messages": ["não quero o banho e tosa"]}]
     assert "só valem se" in calls[0][0]["content"]
+
+
+def test_escolha_e_objecao_de_outra_conversa_sao_descartadas():
+    other = {"crm": {"status": "unavailable", "opportunities": []}, "other_conversations": [{
+        "channel": "WABA", "sector": None, "last_activity_on": "2026-11-20",
+        "turns": [{"role": "user", "text": "quero a turma de sábado, mas achei caro"}],
+    }]}
+    proposed = [
+        {"kind": "class_choice", "value": "sábado", "source": "customer", "quote": "quero a turma de sábado"},
+        {"kind": "objection", "value": "preço", "source": "customer", "quote": "achei caro"},
+        {"kind": "constraint", "value": "orçamento", "source": "customer", "quote": "achei caro"},
+    ]
+    env = reason(_request(state=_state(), contact_context=other), _gen(), _ok, lambda _req: proposed)
+    assert [f["kind"] for f in json.loads(serialize(env))["state_update"]["set"]] == ["constraint"]
+
+
+def test_so_a_mensagem_atual_substitui_valor_vigente():
+    state = _state(_fact("schedule_preference", "noite", "noite"))
+    history = [{"role": "user", "text": "prefiro sábado de manhã"}, {"role": "bot", "text": "Certo."}]
+    proposed = [{"kind": "schedule_preference", "value": "sábado", "source": "customer",
+                 "quote": "prefiro sábado de manhã"},
+                {"kind": "goal", "value": "clínica", "source": "customer", "quote": "trabalhar em clínica"}]
+    env = reason(_request(message="quero trabalhar em clínica", state=state, history=history),
+                 _gen(), _ok, lambda _req: proposed)
+    # Preferência citada do history não substitui; goal vazio é preenchido.
+    assert [f["kind"] for f in json.loads(serialize(env))["state_update"]["set"]] == ["goal"]
+
+
+def test_topico_da_propria_mensagem_e_cortado_em_120_pontos_de_codigo():
+    message = "ção🐾" * 100
+    env = reason(_request(message=message, state=_state()), _gen("", pending_topic="outra coisa"), _ok)
+    assert json.loads(serialize(env))["pending"]["topic"] == message[:120]

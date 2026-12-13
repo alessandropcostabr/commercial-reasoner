@@ -122,7 +122,8 @@ def _verified_facts(req: ReasonRequest, proposed: list[dict]) -> list[Commercial
             evidence = {"where": "current_conversation", "on": date.today().isoformat()}
         else:
             on = next((day for day, text in other if needle in text), None)
-            if on is None:
+            # Escolha de turma e objeção são do atendimento atual, nunca de outra conversa.
+            if on is None or item.get("kind") in ("class_choice", "objection"):
                 continue
             evidence = {"where": "other_conversation", "on": on}
         try:
@@ -135,11 +136,18 @@ def _verified_facts(req: ReasonRequest, proposed: list[dict]) -> list[Commercial
     return facts
 
 
-def _merge_facts(current: list[CommercialFact], new: list[CommercialFact]):
-    """Fato omitido fica; tipo de valor único é substituído; os demais acumulam."""
+def _merge_facts(current: list[CommercialFact], new: list[CommercialFact], message: str):
+    """Fato omitido fica; tipo de valor único é substituído; os demais acumulam.
+
+    Como no LATE, só a mensagem atual substitui um valor vigente: fato citado
+    do history ou de outra conversa apenas preenche um kind ainda vazio.
+    """
     facts, changed = list(current), []
+    filled = {fact.kind for fact in current}
     for fact in new:
         if any(old.kind == fact.kind and _flat(old.value) == _flat(fact.value) for old in facts):
+            continue
+        if fact.kind in SINGLE_VALUE_KINDS and fact.kind in filled and fact.evidence.quote not in message:
             continue
         if fact.kind in SINGLE_VALUE_KINDS:
             # Um set por kind de valor único em cada update: vale o último proposto.
@@ -192,7 +200,7 @@ def reason(
         started = perf_counter()
         proposed = extract(req) if extract else []
         verified = _verified_facts(req, proposed)
-        req._state_facts, changed = _merge_facts(req.commercial_state.facts, verified)
+        req._state_facts, changed = _merge_facts(req.commercial_state.facts, verified, req.message)
         changed = changed[-10:]
         kinds = ",".join(sorted({fact.kind for fact in changed})) or "-"
         log_reason_decision(
