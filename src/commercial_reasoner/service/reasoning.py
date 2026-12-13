@@ -149,9 +149,12 @@ def _merge_facts(current: list[CommercialFact], new: list[CommercialFact], messa
     filled = {fact.kind for fact in current}
     for fact in new:
         # Reafirmação na mensagem atual volta no set, para o LATE datar o valor de novo.
-        same = any(old.kind == fact.kind and _flat(old.value) == _flat(fact.value) for old in facts)
-        if same and fact.evidence.quote not in message:
-            continue
+        def _same(old):
+            return old.kind == fact.kind and _flat(old.value) == _flat(fact.value)
+        if any(map(_same, facts)):
+            if fact.evidence.quote not in message:
+                continue
+            facts = [old for old in facts if not _same(old)]  # reafirmado substitui, sem duplicar
         if fact.kind in SINGLE_VALUE_KINDS and fact.kind in filled and fact.evidence.quote not in message:
             continue
         if fact.kind in SINGLE_VALUE_KINDS:

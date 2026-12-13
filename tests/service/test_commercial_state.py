@@ -324,3 +324,21 @@ def test_escolha_de_turma_do_history_e_descartada():
     env = reason(_request(message="essa mesmo", state=_state(), history=history), _gen(), _ok,
                  lambda _req: proposed)
     assert [f["value"] for f in json.loads(serialize(env))["state_update"]["set"]] == ["quarta"]
+
+
+def test_reafirmacao_de_kind_acumulado_nao_duplica():
+    state = _state(_fact("constraint", "orçamento curto", "achei caro"))
+    proposed = [{"kind": "constraint", "value": "orçamento curto", "source": "customer", "quote": "ainda acho caro"}]
+    seen = {}
+
+    def generate(req):
+        seen["facts"] = [(f.kind, f.evidence.quote) for f in req._state_facts]
+        return GeneratedTurn(response_text="Entendo.")
+
+    env = reason(_request(message="ainda acho caro", state=state), generate, _ok, lambda _req: proposed)
+    assert seen["facts"] == [("constraint", "ainda acho caro")]
+    assert len(json.loads(serialize(env))["state_update"]["set"]) == 1
+
+
+def test_prompt_de_extracao_pede_reafirmacao():
+    assert "reafirmou" in llm._EXTRACT_INSTRUCTION

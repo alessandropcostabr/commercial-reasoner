@@ -312,7 +312,8 @@ _EXTRACT_INSTRUCTION = (
     "forem sobre esse curso: ignore os que tratam de outro curso, serviço ou setor "
     "(other_conversations traz canal e setor de cada conversa). experience, "
     "schedule_preference e constraint são sobre a pessoa e valem de qualquer conversa.\n"
-    "Inclua só fatos novos ou que mudaram em relação a state. Uma correção do cliente "
+    "Inclua só fatos novos, que mudaram em relação a state, ou que o cliente reafirmou na "
+    "última fala de current_conversation (a mensagem atual). Uma correção do cliente "
     "(\"agora só consigo aos sábados\") é um fato novo do mesmo kind. Sem declaração, facts vazio."
 )
 
