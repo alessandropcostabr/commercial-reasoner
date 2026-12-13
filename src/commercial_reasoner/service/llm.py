@@ -158,6 +158,9 @@ def build_system_prompt(req: ReasonRequest) -> str:
                 "Responda primeiro ao pedido atual com os fatos sustentados. "
                 "Só faça outra pergunta se não houver pedido direto e ela for "
                 "necessária, escolhendo um tópico diferente.\n",
+        "schedule": "Sua primeira resposta só perguntou de novo dia, horário ou turma "
+                    "preferidos, que já estão nas declarações do cliente. Use essa "
+                    "preferência e responda ao pedido sem essa pergunta.\n",
         "unsupported": "Sua primeira resposta afirmou algo sem fonte. Responda apenas com o "
                        "que grounded_facts e o playbook do par sustentam segundo as regras "
                        "de fonte. Se o ponto pedido não tiver fonte, deixe response_text "
@@ -299,7 +302,8 @@ def _state_note(req: ReasonRequest) -> str:
         f"{json.dumps(facts, ensure_ascii=False)}\n"
         "Use-as para decidir a resposta à última mensagem. Num pedido de recomendação, "
         "recomende só a opção cadastrada compatível com elas, sem oferecer as demais, e diga "
-        "por quê em poucas palavras; "
+        "por quê citando a própria declaração do cliente (ex.: 'como você prefere estudar à "
+        "noite'); "
         "se nenhuma for compatível, diga isso ao cliente com outcome=continue, sem encaminhar. "
         "Não pergunte de novo o que já está aqui."
     )

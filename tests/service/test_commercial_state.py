@@ -412,9 +412,36 @@ def test_promessa_de_encaminhar_sai_da_fala_com_pendencia():
     assert env.response_text == "O curso é presencial. Sobre conteúdo do curso, preciso confirmar com a equipe."
 
 
-def test_palavra_generica_nao_casa_regra_de_encaminhamento():
-    req = _request(message="qual turma é melhor pra mim?", state=_state())
-    req = req.model_copy(update={"playbook": ROUTING})
-    env = reason(req, lambda _req: GeneratedTurn(
-        response_text="", outcome=Outcome.ESCALATE, pending_topic="qual turma é melhor"), _ok)
-    assert env.outcome == Outcome.CONTINUE
+@pytest.mark.parametrize(("topic", "routed"), [
+    ("turma de quarta", True),
+    ("vagas", True),
+    ("disponibilidade de horário", True),
+    ("o que eu vou aprender", False),
+    ("conteúdo do curso", False),
+    ("certificado", False),
+])
+def test_so_conteudo_fora_da_regra_deixa_de_escalar(topic, routed):
+    from commercial_reasoner.service.reasoning import _routed_by_playbook
+    playbook = "Encaminhe à secretaria perguntas sobre disponibilidade ou outra turma."
+    assert _routed_by_playbook(topic, playbook) is routed
+    assert _routed_by_playbook(topic, playbook + " Encaminhe também dúvidas sobre conteúdo e certificado.") is (
+        routed or "aprender" not in topic)
+
+
+def test_fala_so_com_pergunta_de_horario_tenta_de_novo_e_nunca_sai_vazia():
+    state = _state(_fact("schedule_preference", "noite", "noite"))
+    drafts = iter(["Qual desses dias se encaixa melhor na sua rotina?", "A turma de quarta, às 19h, combina com você."])
+    seen = []
+
+    def generate(req):
+        seen.append(req._retry_reason)
+        return GeneratedTurn(response_text=next(drafts))
+
+    env = reason(_request(message="me fala das turmas", state=state), generate, _ok)
+    assert seen == [None, "schedule"]
+    assert env.response_text == "A turma de quarta, às 19h, combina com você."
+
+    only_question = lambda _req: GeneratedTurn(response_text="Qual desses dias se encaixa melhor na sua rotina?")
+    for verify in (_ok, None):
+        env = reason(_request(message="me fala das turmas", state=state), only_question, verify)
+        assert env.response_text == "Preciso confirmar esse detalhe com a equipe."

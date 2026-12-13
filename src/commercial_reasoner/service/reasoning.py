@@ -95,8 +95,10 @@ def _echoed_topic(topic: str, req: ReasonRequest) -> str | None:
     return None
 
 
-# Palavras de qualquer pergunta sobre o curso; sozinhas não indicam o tipo de pedido.
-_GENERIC_WORDS = {"turma", "curso", "aula", "qual", "melhor", "sobre", "como", "quero"}
+# Atributos de conteúdo do curso: sem fonte, são falta de fonte, não pedido a encaminhar.
+_CONTENT_TOPIC = re.compile(
+    r"\b(?:aprend\w*|conteudos?|programa\w*|ementas?|certificad\w*|grade|materias?|disciplinas?|modulos?)\b"
+)
 _FORWARD_PROMISE = re.compile(r"\bencaminh|\bsecretaria\b|\bpassar (?:sua|a) (?:duvida|pergunta)")
 
 
@@ -107,12 +109,18 @@ def _without_forward_promise(text: str) -> str:
 
 
 def _routed_by_playbook(topic: str, playbook: str | None) -> bool:
-    """O tópico compartilha uma palavra com alguma regra de encaminhamento do playbook."""
-    # ponytail: casamento por palavra (≥4 letras); trocar por regras estruturadas de
-    # encaminhamento na config da conta se aparecerem sinônimos fora da regra.
-    words = {w for w in _tokens(topic) if len(w) >= 4} - _GENERIC_WORDS
-    rules = [s for s in re.split(r"(?<=[.!?])\s+", playbook or "") if "encaminh" in _plain(s)]
-    return any(words & set(_tokens(rule)) for rule in rules)
+    """Falso só para tópico de conteúdo do curso que nenhuma regra de encaminhamento cita.
+
+    O escalate do gerador fica como hoje para qualquer outro tópico (vagas,
+    disponibilidade, outra turma...): sinônimos não precisam casar com a regra.
+    """
+    # ponytail: lista fixa de atributos de conteúdo; trocar por regras estruturadas
+    # de encaminhamento na config da conta se outra categoria errar do mesmo jeito.
+    found = _CONTENT_TOPIC.findall(_plain(topic))
+    if not found:
+        return True
+    rules = " ".join(s for s in re.split(r"(?<=[.!?])\s+", playbook or "") if "encaminh" in _plain(s))
+    return any(word[:6] in _plain(rules) for word in found)
 
 
 def _flat(text: str) -> str:
@@ -309,13 +317,20 @@ def reason(
                 break
             req._retry_reason = "experience"
             continue
-        if verify is None:
+        # A fala era só a pergunta de horário removida: nova tentativa, depois o fallback.
+        emptied = not reply.strip()
+        if emptied and not attempt:
+            log_reason_decision(req, "attempt", "schedule_question_only", attempt_started)
+            req._retry_reason = "schedule"
+            continue
+        if verify is None and not emptied:
             log_reason_decision(req, "attempt", "accepted", attempt_started)
             response_text, pending_topic = reply, topic
             break
 
         # Só a parte afirmativa vai ao revisor; sem ela não há o que verificar.
-        review = verify(req, response_text) if response_text else ReplyReview(True, False)
+        review = None if emptied else (
+            verify(req, response_text) if response_text else ReplyReview(True, False))
         if review is not None:
             # A revisão recebe a fala do cliente como contexto factual. Julgue a
             # sondagem somente no rascunho, sem herdar a intenção dessa fala.
