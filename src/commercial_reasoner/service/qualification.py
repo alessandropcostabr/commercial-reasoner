@@ -55,7 +55,7 @@ _DECLARED_GOAL = re.compile(
     r"|(?:eu )?quero [\w ]{1,60} por (?:lazer|diversao|hobby)"
 )
 # Testada antes da divisão em " e ", que partiria o "é" normalizado.
-_GOAL_CONFIRMATION = re.compile(r"\b(?:esse|este|isso) e (?:o )?meu objetivo\b")
+_GOAL_CONFIRMATION = re.compile(r"(?:esse|este|isso) e (?:o )?meu objetivo")
 _QUESTION_INVITATION = re.compile(r"\bme (?:conta|diz|conte|diga) (?=se |qual |o que )")
 _SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+|\n+")
 _CONFIRMATION_TAG = re.compile(r",\s*(?:certo|correto|confere|ne|nao e|ou nao)\s*\?$")
@@ -157,7 +157,10 @@ def has_declared_goal(message: str) -> bool:
     """Usa uma declaração direta no turno atual para evitar uma nova pergunta."""
     for sentence in _SENTENCE_BREAK.split(message.strip()):
         text = _plain(sentence).rstrip(".!?")
-        if not sentence.endswith("?") and _GOAL_CONFIRMATION.search(text):
+        # Afirmação inteira entre vírgulas: "não sei se esse é meu objetivo" não conta.
+        if not sentence.endswith("?") and any(
+            _GOAL_CONFIRMATION.fullmatch(part.strip()) for part in text.split(",")
+        ):
             return True
         clauses = re.split(r",\s*| e ", text)
         if sentence.endswith("?"):
