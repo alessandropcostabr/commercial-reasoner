@@ -188,9 +188,7 @@ def reason(
     )
     goal_asked = goal_asked_in(req.rapport)
     goal_addressed = goal_asked or any(map(has_declared_goal, [req.message, *earlier]))
-    req = req.model_copy(update={
-        "rapport": with_qualification(req.rapport, experience, goal_asked),
-    })
+    experience_known = experience is not None
     changed: list[CommercialFact] = []
     if req.commercial_state is not None:
         started = perf_counter()
@@ -202,6 +200,19 @@ def reason(
         log_reason_decision(
             req, "state", f"state_set={kinds} state_discarded={len(proposed) - len(verified)}", started,
         )
+        # O estado também alimenta as travas determinísticas de repetição.
+        kinds_known = {fact.kind for fact in req._state_facts}
+        goal_addressed = goal_addressed or "goal" in kinds_known
+        experience_known = experience_known or "experience" in kinds_known
+        if experience is None:
+            stated = {stated_experience(fact.evidence.quote)
+                      for fact in req._state_facts if fact.kind == "experience"} - {None}
+            experience = stated.pop() if len(stated) == 1 else None
+    facts = req._state_facts
+    req = req.model_copy(update={
+        "rapport": with_qualification(req.rapport, experience, goal_asked),
+    })
+    req._state_facts = facts
 
     canonical = canonical_from_mapping(req.grounded_facts.model_dump())
     # O contrato atual não fornece uma ação verificada de matrícula.
@@ -236,7 +247,7 @@ def reason(
             log_reason_decision(req, "financial_gate", "financial_gate_block", gate_started)
             outcome = Outcome.ESCALATE
             break
-        if experience is not None and asks_known_experience(response_text):
+        if experience_known and asks_known_experience(response_text):
             if attempt:
                 log_reason_decision(req, "attempt", "retry_exhausted", attempt_started)
                 outcome = Outcome.ESCALATE
