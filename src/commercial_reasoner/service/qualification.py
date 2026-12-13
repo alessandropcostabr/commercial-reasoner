@@ -131,6 +131,27 @@ def asks_known_experience(reply: str) -> bool:
     return False
 
 
+_SCHEDULE_ASK = re.compile(r"\b(?:prefer\w*|prefira|melhor|encaixa\w*|consegue|combina\w*|qual|quais)\b")
+_SCHEDULE_WORD = re.compile(
+    r"\b(?:noites?|manhas?|tardes?|sabados?|quartas?(?:-feiras?)?|dias?|horarios?|turnos?|periodos?|turmas?)\b"
+)
+
+
+def _asks_schedule(sentence: str) -> bool:
+    question = _plain(sentence)
+    return sentence.endswith("?") and bool(_SCHEDULE_ASK.search(question) and _SCHEDULE_WORD.search(question))
+
+
+def asks_schedule_preference(reply: str) -> bool:
+    """Pergunta sobre dia, horário ou turma preferidos (não sobre outro assunto)."""
+    return any(map(_asks_schedule, _SENTENCE_BREAK.split(reply.strip())))
+
+
+def without_schedule_question(reply: str) -> str:
+    """Tira as perguntas de preferência de horário, mantendo o resto da fala."""
+    return " ".join(s for s in _SENTENCE_BREAK.split(reply.strip()) if s and not _asks_schedule(s))
+
+
 def asks_goal_question(reply: str) -> bool:
     """Reconhece perguntas de objetivo sem confundir uma menção com o pedido."""
     for sentence in _SENTENCE_BREAK.split(reply.strip()):

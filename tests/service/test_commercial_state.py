@@ -27,7 +27,7 @@ def _request(message="qual turma é melhor pra mim?", state=None, **kwargs):
         correlation_token=str(uuid4()),
         message=message,
         stage="qualificacao",
-        playbook="Instituto ExemploVet. Turmas: quarta 19h e sábado 9h.",
+        playbook="Instituto ExemploVet. Turmas: quarta 19h e sábado 9h. Encaminhe à secretaria quando perguntarem sobre vagas.",
         commercial_state=state,
         **kwargs,
     )
@@ -342,3 +342,79 @@ def test_reafirmacao_de_kind_acumulado_nao_duplica():
 
 def test_prompt_de_extracao_pede_reafirmacao():
     assert "reafirmou" in llm._EXTRACT_INSTRUCTION
+
+
+def test_declaracao_sem_palavra_do_valor_vira_inferencia():
+    history = [{"role": "user", "text": "qual turma é melhor pra mim?"}, {"role": "bot", "text": "A de quarta."}]
+    proposed = [{"kind": "class_choice", "value": "turma de quarta", "source": "customer", "quote": "essa mesmo"}]
+    env = reason(_request(message="essa mesmo", state=_state(), history=history), _gen(), _ok,
+                 lambda _req: proposed)
+    assert json.loads(serialize(env))["state_update"]["set"][0]["source"] == "engine_inference"
+
+
+def test_pergunta_de_horario_ja_conhecido_sai_da_fala():
+    calls = []
+
+    def generate(req):
+        calls.append(req._retry_reason)
+        return GeneratedTurn(response_text="Há turma na quarta, às 19h. Você prefere estudar à noite ou no sábado?")
+
+    state = _state(_fact("schedule_preference", "noite", "noite"))
+    env = reason(_request(message="me fala das turmas", state=state), generate, _ok)
+    assert env.response_text == "Há turma na quarta, às 19h."
+    assert calls == [None]
+    # Sem preferência no estado, a pergunta é legítima e fica.
+    env = reason(_request(message="me fala das turmas", state=_state()), generate, _ok)
+    assert env.response_text.endswith("no sábado?")
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("Você prefere estudar à noite ou no sábado de manhã?", True),
+    ("Você prefere aula à noite, certo?", True),
+    ("Qual desses dias se encaixa melhor na sua rotina?", True),
+    ("Quer que eu te informe os valores e formas de pagamento?", False),
+    ("Posso ajudar com mais alguma coisa?", False),
+    ("A turma de quarta é à noite.", False),
+])
+def test_detecta_pergunta_de_horario(text, expected):
+    from commercial_reasoner.service.qualification import asks_schedule_preference
+    assert asks_schedule_preference(text) is expected
+
+
+ROUTING = "Turmas: quarta 19h e sábado 9h. Encaminhe à secretaria quando perguntarem sobre vagas ou outra turma."
+
+
+@pytest.mark.parametrize(("topic", "outcome", "reason_"), [
+    ("vagas na turma de quarta", "escalate", "routing_rule"),
+    ("o que eu vou aprender", "continue", "missing_source"),
+])
+def test_escalate_so_para_pedido_da_regra_de_encaminhamento(topic, outcome, reason_):
+    req = _request(message="tem vagas na turma de quarta? o que eu vou aprender?", state=_state())
+    req = req.model_copy(update={"playbook": ROUTING})
+    env = reason(req, lambda _req: GeneratedTurn(
+        response_text="Vou encaminhar sua dúvida à secretaria.", outcome=Outcome.ESCALATE, pending_topic=topic), _ok)
+    body = json.loads(serialize(env))
+    assert (body["outcome"], body["pending"]["reason"]) == (outcome, reason_)
+    if outcome == "continue":
+        assert "encaminhar" not in body["response_text"]
+
+
+def test_escalate_sem_topico_continua_como_hoje():
+    req = _request(message="quero falar com uma pessoa", state=_state())
+    req = req.model_copy(update={"playbook": ROUTING})
+    env = reason(req, lambda _req: GeneratedTurn(response_text="", outcome=Outcome.ESCALATE), _ok)
+    assert env.outcome == Outcome.ESCALATE
+
+
+def test_promessa_de_encaminhar_sai_da_fala_com_pendencia():
+    gen = _gen("O curso é presencial. Vou encaminhar sua dúvida para a secretaria.", pending_topic="conteúdo do curso")
+    env = reason(_request(message="qual o conteúdo do curso?", state=_state()), gen, _ok)
+    assert env.response_text == "O curso é presencial. Sobre conteúdo do curso, preciso confirmar com a equipe."
+
+
+def test_palavra_generica_nao_casa_regra_de_encaminhamento():
+    req = _request(message="qual turma é melhor pra mim?", state=_state())
+    req = req.model_copy(update={"playbook": ROUTING})
+    env = reason(req, lambda _req: GeneratedTurn(
+        response_text="", outcome=Outcome.ESCALATE, pending_topic="qual turma é melhor"), _ok)
+    assert env.outcome == Outcome.CONTINUE

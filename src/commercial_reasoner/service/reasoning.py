@@ -35,7 +35,9 @@ from .contract import (
 from .qualification import (
     asks_goal_question,
     asks_known_experience,
+    asks_schedule_preference,
     experience_in,
+    without_schedule_question,
     goal_asked_in,
     has_declared_goal,
     requests_enrollment,
@@ -93,6 +95,26 @@ def _echoed_topic(topic: str, req: ReasonRequest) -> str | None:
     return None
 
 
+# Palavras de qualquer pergunta sobre o curso; sozinhas não indicam o tipo de pedido.
+_GENERIC_WORDS = {"turma", "curso", "aula", "qual", "melhor", "sobre", "como", "quero"}
+_FORWARD_PROMISE = re.compile(r"\bencaminh|\bsecretaria\b|\bpassar (?:sua|a) (?:duvida|pergunta)")
+
+
+def _without_forward_promise(text: str) -> str:
+    """Tira frases que prometem encaminhar: no caminho continue, ninguém encaminha."""
+    sentences = re.split(r"(?<=[.!?])\s+", text.strip())
+    return " ".join(s for s in sentences if s and not _FORWARD_PROMISE.search(_plain(s)))
+
+
+def _routed_by_playbook(topic: str, playbook: str | None) -> bool:
+    """O tópico compartilha uma palavra com alguma regra de encaminhamento do playbook."""
+    # ponytail: casamento por palavra (≥4 letras); trocar por regras estruturadas de
+    # encaminhamento na config da conta se aparecerem sinônimos fora da regra.
+    words = {w for w in _tokens(topic) if len(w) >= 4} - _GENERIC_WORDS
+    rules = [s for s in re.split(r"(?<=[.!?])\s+", playbook or "") if "encaminh" in _plain(s)]
+    return any(words & set(_tokens(rule)) for rule in rules)
+
+
 def _flat(text: str) -> str:
     return " ".join(_plain(text).split())
 
@@ -129,9 +151,16 @@ def _verified_facts(req: ReasonRequest, proposed: list[dict]) -> list[Commercial
             if on is None:
                 continue
             evidence = {"where": "other_conversation", "on": on}
+        source = item.get("source")
+        value = item.get("value")
+        # Declaração sem nenhuma palavra do valor na fala ("essa mesmo") é inferência.
+        if source == "customer" and isinstance(value, str) and not (
+            {w for w in _tokens(value) if len(w) >= 4} & set(_tokens(needle))
+        ):
+            source = "engine_inference"
         try:
             facts.append(CommercialFact.model_validate({
-                "kind": item.get("kind"), "value": item.get("value"), "source": item.get("source"),
+                "kind": item.get("kind"), "value": value, "source": source,
                 "evidence": {**evidence, "quote": needle},
             }))
         except ValidationError:
@@ -225,6 +254,7 @@ def reason(
     )
     experience_known = experience is not None or any(
         fact.kind == "experience" for fact in req._state_facts)
+    schedule_known = any(fact.kind in ("schedule_preference", "class_choice") for fact in req._state_facts)
     facts = req._state_facts
     req = req.model_copy(update={
         "rapport": with_qualification(req.rapport, experience, goal_asked),
@@ -247,7 +277,21 @@ def reason(
         else:
             gen = generate(req)
         response_text: str = gen["response_text"]
+        if schedule_known and asks_schedule_preference(response_text):
+            # Preferência já declarada: a pergunta sai da fala, sem nova chamada ao modelo.
+            log_reason_decision(req, "attempt", "schedule_question_removed", attempt_started)
+            response_text = without_schedule_question(response_text)
         topic = gen.get("pending_topic")
+        if (gen.get("outcome") == Outcome.ESCALATE and topic and not enrollment_requested
+                and not _routed_by_playbook(topic, req.playbook)):
+            # O ponto não está entre os pedidos que o playbook manda encaminhar:
+            # é falta de fonte, tratada como hoje (frase de confirmação).
+            log_reason_decision(req, "attempt", "routing_not_in_playbook", attempt_started)
+            # A fala foi escrita para um encaminhamento que não acontece: sai só a confirmação.
+            gen = GeneratedTurn({**gen, "outcome": Outcome.CONTINUE, "response_text": ""})
+            response_text = ""
+        if topic and gen.get("outcome", Outcome.CONTINUE) != Outcome.ESCALATE:
+            response_text = _without_forward_promise(response_text)
         reply = " ".join(filter(None, (response_text, topic and _pending_notice(topic, req))))
         outcome = gen.get("outcome", Outcome.CONTINUE)
         if outcome == Outcome.ESCALATE:
