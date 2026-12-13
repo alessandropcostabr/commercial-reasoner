@@ -372,6 +372,10 @@ def test_pergunta_de_horario_ja_conhecido_sai_da_fala():
     ("Você prefere estudar à noite ou no sábado de manhã?", True),
     ("Você prefere aula à noite, certo?", True),
     ("Qual desses dias se encaixa melhor na sua rotina?", True),
+    ("Qual turma você prefere?", True),
+    ("Qual dia é melhor pra você?", True),
+    ("Qual é a sua dúvida sobre a turma?", False),
+    ("Quais dias da semana tem aula?", False),
     ("Quer que eu te informe os valores e formas de pagamento?", False),
     ("Posso ajudar com mais alguma coisa?", False),
     ("A turma de quarta é à noite.", False),
@@ -445,3 +449,18 @@ def test_fala_so_com_pergunta_de_horario_tenta_de_novo_e_nunca_sai_vazia():
     for verify in (_ok, None):
         env = reason(_request(message="me fala das turmas", state=state), only_question, verify)
         assert env.response_text == "Preciso confirmar esse detalhe com a equipe."
+
+
+def test_pedido_de_pessoa_mantem_o_escalate_mesmo_com_topico_de_conteudo():
+    req = _request(message="Quero falar com uma pessoa sobre o certificado", state=_state())
+    env = reason(req, lambda _req: GeneratedTurn(
+        response_text="", outcome=Outcome.ESCALATE, pending_topic="certificado"), _ok)
+    assert env.outcome == Outcome.ESCALATE
+
+
+def test_mencao_a_secretaria_nao_e_promessa_de_encaminhar():
+    gen = _gen("O certificado é retirado na secretaria. Vou encaminhar sua dúvida à equipe.",
+               pending_topic="conteúdo do curso")
+    env = reason(_request(message="onde retiro o certificado? e qual o conteúdo do curso?", state=_state()), gen, _ok)
+    assert env.response_text == (
+        "O certificado é retirado na secretaria. Sobre conteúdo do curso, preciso confirmar com a equipe.")

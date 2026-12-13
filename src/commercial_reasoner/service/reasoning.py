@@ -41,6 +41,7 @@ from .qualification import (
     goal_asked_in,
     has_declared_goal,
     requests_enrollment,
+    requests_human,
     stated_experience,
     with_qualification,
 )
@@ -99,7 +100,11 @@ def _echoed_topic(topic: str, req: ReasonRequest) -> str | None:
 _CONTENT_TOPIC = re.compile(
     r"\b(?:aprend\w*|conteudos?|programa\w*|ementas?|certificad\w*|grade|materias?|disciplinas?|modulos?)\b"
 )
-_FORWARD_PROMISE = re.compile(r"\bencaminh|\bsecretaria\b|\bpassar (?:sua|a) (?:duvida|pergunta)")
+# Promessa de ação, não menção: "o certificado é retirado na secretaria" fica.
+_FORWARD_PROMISE = re.compile(
+    r"\b(?:vou|vamos|irei|iremos|posso|vou te) (?:\w+ )?(?:encaminh|repass|transfer|passar (?:sua|a|essa) (?:duvida|pergunta))"
+    r"|\bencaminhe[im]\b|\bencaminhamos\b|\bfoi encaminhad"
+)
 
 
 def _without_forward_promise(text: str) -> str:
@@ -291,7 +296,7 @@ def reason(
             response_text = without_schedule_question(response_text)
         topic = gen.get("pending_topic")
         if (gen.get("outcome") == Outcome.ESCALATE and topic and not enrollment_requested
-                and not _routed_by_playbook(topic, req.playbook)):
+                and not requests_human(req.message) and not _routed_by_playbook(topic, req.playbook)):
             # O ponto não está entre os pedidos que o playbook manda encaminhar:
             # é falta de fonte, tratada como hoje (frase de confirmação).
             log_reason_decision(req, "attempt", "routing_not_in_playbook", attempt_started)

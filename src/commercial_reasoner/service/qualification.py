@@ -69,6 +69,18 @@ _ENROLLMENT_REQUEST = re.compile(
 )
 
 
+_HUMAN_REQUEST = re.compile(
+    r"\b(?:falar|conversar|atendimento|atender)\b[^.?!]{0,20}\b(?:com|por) "
+    r"(?:uma? |o |a )?(?:pessoa|humano|atendente|alguem|consultora?|secretaria|equipe|vendedora?)\b"
+    r"|\batendente humano\b|\bpessoa de verdade\b"
+)
+
+
+def requests_human(message: str) -> bool:
+    """Pedido explícito de atendimento humano."""
+    return bool(_HUMAN_REQUEST.search(_plain(message)))
+
+
 def requests_enrollment(message: str) -> bool:
     """Reconhece pedidos explícitos sem confundir pesquisa, citação ou negação."""
     return _ENROLLMENT_REQUEST.fullmatch(" ".join(_plain(message).split())) is not None
@@ -131,7 +143,11 @@ def asks_known_experience(reply: str) -> bool:
     return False
 
 
-_SCHEDULE_ASK = re.compile(r"\b(?:prefer\w*|prefira|melhor|encaixa\w*|consegue|combina\w*|qual|quais)\b")
+# Só predicados de preferência: "qual é a sua dúvida sobre a turma?" não pergunta preferência.
+_SCHEDULE_ASK = re.compile(
+    r"\b(?:prefer\w*|prefira|encaixa\w*|consegue|combina\w*|gostaria|escolhe\w*)\b"
+    r"|\bmelhor (?:para|pra) (?:voce|vc|sua rotina)\b"
+)
 _SCHEDULE_WORD = re.compile(
     r"\b(?:noites?|manhas?|tardes?|sabados?|quartas?(?:-feiras?)?|dias?|horarios?|turnos?|periodos?|turmas?)\b"
 )
