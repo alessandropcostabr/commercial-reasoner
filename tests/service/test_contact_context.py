@@ -163,3 +163,10 @@ def test_llm_revisor_usa_contexto_so_para_o_historico_do_cliente(repetition, dra
     print(f"Rascunho fictício: {draft!r}; veredito: {verdict}")
     assert verdict is not None
     assert verdict.supported is supported
+
+
+def test_experiencia_em_conflito_entre_conversas_fica_desconhecida():
+    turns = [{"role": "user", "text": "Sou iniciante."}, {"role": "user", "text": "Já trabalho na área."}]
+    req = _request(contact_context=_context(turns=turns))
+    envelope = reason(req, lambda _: GeneratedTurn(response_text="Olá!"), lambda *_: ReplyReview(True, False))
+    assert "professional_experience" not in (envelope.rapport or {})

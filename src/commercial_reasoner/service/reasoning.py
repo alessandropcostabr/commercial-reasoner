@@ -109,9 +109,11 @@ def reason(
         for conversation in (req.contact_context.other_conversations if req.contact_context else [])
         for turn in conversation.turns if turn.role == "user"
     ]
+    # Sem ordem confiável entre conversas, declarações em conflito ficam desconhecidas.
+    declared = set(filter(None, map(stated_experience, earlier)))
     experience = (
         stated_experience(req.message) or experience_in(req.rapport)
-        or next(filter(None, map(stated_experience, earlier)), None)
+        or (declared.pop() if len(declared) == 1 else None)
     )
     goal_asked = goal_asked_in(req.rapport)
     goal_addressed = goal_asked or any(map(has_declared_goal, [req.message, *earlier]))
