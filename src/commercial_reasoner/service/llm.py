@@ -204,7 +204,15 @@ def build_system_prompt(req: ReasonRequest) -> str:
         "Com o próximo passo claro, pode responder sem pergunta. "
         "Só confirme uma ação comercial que tenha sido comprovadamente realizada. "
         "Use outcome=close apenas se a pessoa encerrar a conversa ou o atendimento "
-        "estiver concluído. Quando a pessoa pedir atendimento humano, use outcome=escalate.\n"
+        "estiver concluído. Quando a pessoa pedir atendimento humano, use outcome=escalate. "
+        "Se o playbook do par mandar encaminhar um tipo de pedido à equipe ou à secretaria "
+        "e a última mensagem fizer esse pedido, use outcome=escalate: a engine avisa o "
+        "cliente do encaminhamento, então não sugira contato nem responda esse pedido. "
+        "Sem fonte, não afirme que algo não existe ou não está disponível.\n"
+        "Responda somente à última mensagem do cliente. As mensagens anteriores já foram "
+        "respondidas: não repita fatos já informados nem retome pontos anteriores, "
+        "a menos que a última mensagem volte a eles. Falas anteriores do atendimento "
+        "mostram o que foi dito, mas não provam fato da oferta.\n"
         "== REGRAS DE FONTES DA OFERTA ==\n"
         f"{_OFFER_SOURCE_POLICY}\n"
         "Para um ponto pedido sem fonte verificada, não escreva incerteza na fala: "
@@ -242,7 +250,9 @@ def build_system_prompt(req: ReasonRequest) -> str:
         "Só pergunte se faltar uma informação necessária para responder.\n"
         f"{goal_instruction}"
         "Se o cliente perguntar por um atributo não cadastrado, use pending_topic e "
-        "não afirme nem negue o atributo na fala. "
+        "não afirme nem negue o atributo na fala. Conteúdo, programa, o que se aprende, "
+        "certificado e resultados do curso são atributos: sem fonte, não os descreva nem "
+        "por conhecimento geral. "
         "Ser presencial não comprova que há aulas práticas. "
         "Se a dúvida é sobre atributos, não faça perguntas sobre preço ou pagamento. "
         "Se o cliente pedir uma resposta curta, mantenha somente os fatos pedidos.\n"
@@ -252,10 +262,9 @@ def build_system_prompt(req: ReasonRequest) -> str:
 def build_messages(req: ReasonRequest) -> list[dict]:
     msgs: list[dict] = [{"role": "system", "content": build_system_prompt(req)}]
     for turn in req.history:
-        # Fala passada do agente nunca e memoria reinjetavel: pode conter uma
-        # cotacao alucinada. Os fatos autoritativos ja estao no system prompt.
-        if turn.role == "user":
-            msgs.append({"role": "user", "content": turn.text})
+        # A fala já enviada mostra o que foi respondido; sem ela o modelo reabre
+        # perguntas antigas. Não é fonte: gate e revisor conferem a fala nova.
+        msgs.append({"role": "user" if turn.role == "user" else "assistant", "content": turn.text})
     msgs.append({"role": "user", "content": req.message})
     return msgs
 

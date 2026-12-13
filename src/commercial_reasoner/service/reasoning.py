@@ -62,14 +62,15 @@ def _tokens(text: str) -> list[str]:
 def _pending_notice(topic: str, req: ReasonRequest) -> str:
     """Frase determinística para o ponto sem fonte (o revisor não julga incerteza).
 
-    O tópico vem do gerador sem revisão: só sai se for um trecho contínuo de uma
-    fala do cliente (artigo inicial à parte), senão vira a frase genérica.
+    O tópico vem do gerador sem revisão: só sai se for um trecho contínuo da
+    mensagem atual do cliente (artigo inicial à parte), senão vira a frase genérica.
     """
     topic = topic.strip().rstrip(".?!").strip()
     words = _tokens(topic)
     if words[:1] in (["a"], ["o"], ["um"], ["uma"]):
         words = words[1:]
-    said = [_tokens(t.text) for t in req.history if t.role == "user"] + [_tokens(req.message)]
+    # Só a mensagem atual: um ponto de turno anterior já foi tratado.
+    said = [_tokens(req.message)]
     echoed = words and any(
         spoken[i:i + len(words)] == words for spoken in said for i in range(len(spoken))
     )
