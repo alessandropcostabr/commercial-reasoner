@@ -88,6 +88,28 @@ _OFFER_SOURCE_POLICY = (
 )
 
 
+_CONTACT_POLICY = (
+    "contact_context é evidência do que já aconteceu com este cliente em outras "
+    "conversas e no CRM, nunca fonte de preço, prazo, vaga ou atributo da oferta. "
+)
+
+
+def _contact_section(req: ReasonRequest) -> str:
+    # Ausente com a chave do LATE desligada: o prompt fica igual ao de antes.
+    if req.contact_context is None:
+        return ""
+    context = json.dumps(req.contact_context.model_dump(), ensure_ascii=False)
+    return (
+        f"Contexto do contato (JSON): {context}\n"
+        f"{_CONTACT_POLICY}"
+        "Não pergunte de novo o que o cliente já declarou em outra conversa. "
+        "Reconheça quem já é aluno ou já comprou (closed, payment). "
+        "crm.status='unavailable' significa desconhecido, nunca que não houve compra. "
+        "Não repita uma cotação recente sem motivo. Conversa de outro setor é contexto "
+        "do relacionamento: não comente o conteúdo dela se o cliente não trouxer o assunto.\n\n"
+    )
+
+
 def _offer_evidence(req: ReasonRequest) -> dict:
     evidence = {"grounded_facts": req.grounded_facts.model_dump()}
     if req.playbook is not None:
@@ -152,6 +174,7 @@ def build_system_prompt(req: ReasonRequest) -> str:
         f"Playbook global legado (somente abordagem): "
         f"{json.dumps(legacy_playbook, ensure_ascii=False)}\n"
         f"Evidência da oferta (JSON): {evidence}\n\n"
+        f"{_contact_section(req)}"
         "== DIRETRIZES OBRIGATÓRIAS DO ATENDIMENTO HTTP ==\n"
         "Use a persona para o tom e o playbook para a abordagem do produto, "
         "respeitando as regras a seguir. Escreva em português brasileiro, com "
@@ -426,11 +449,14 @@ def llm_verify(req: ReasonRequest, draft: str) -> ReplyReview | None:
         "pagamento ou dúvida específica não é perguntar objetivo. Um draft sem "
         "pergunta sobre motivação tem asks_goal=false."
     )
-    data = {
-        **_offer_evidence(req),
-        "customer_message": req.message,
-        "draft": draft,
-    }
+    data = {**_offer_evidence(req), "customer_message": req.message, "draft": draft}
+    if req.contact_context is not None:
+        # Só o CRM: fala da equipe em outra conversa não pode virar fonte de oferta.
+        instruction += (
+            "\ncrm comprova somente oportunidades e pagamentos do próprio cliente, "
+            "nunca preço, prazo, vaga ou atributo da oferta."
+        )
+        data = {"crm": req.contact_context.crm.model_dump(), **data}
     messages = [
         {"role": "system", "content": instruction},
         {"role": "user", "content": json.dumps(data, ensure_ascii=False)},
