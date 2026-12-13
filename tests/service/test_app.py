@@ -147,7 +147,7 @@ def test_reason_rejeita_assinatura_invalida_sem_task(monkeypatch):
 
 def test_reason_rejeita_corpo_acima_do_limite_antes_da_assinatura(monkeypatch):
     client, _ = _client(monkeypatch)
-    r = client.post("/reason", content=b"x" * (16 * 1024 + 1))
+    r = client.post("/reason", content=b"x" * (MAX_REASON_BYTES + 1))
     assert r.status_code == 413
 
 
@@ -208,14 +208,78 @@ def test_playbook_invalido_retorna_422_antes_da_task(monkeypatch):
         assert _post(client, payload).status_code == 422
 
 
-def test_corpo_assinado_valido_acima_de_16_kib_retorna_413(monkeypatch):
+def test_corpo_assinado_valido_acima_de_48_kib_retorna_413(monkeypatch):
     client, _ = _client(monkeypatch)
     payload = _payload()
     payload["playbook"] = "é" * 1024
     payload["message"] = "á" * 4096
-    payload["history"] = [{"role": "user", "text": "ç" * 1000}] * 5
-    assert len(json.dumps(payload, ensure_ascii=False).encode("utf-8")) > 16 * 1024
+    payload["history"] = [{"role": "user", "text": "ç" * 1000}] * 20
+    assert len(json.dumps(payload, separators=(",", ":")).encode()) > 48 * 1024
     assert _post(client, payload).status_code == 413
+
+
+def _contact_context():
+    # Fixture ficticia da SPEC LATE 2026-12-12 (#5826).
+    return {
+        "crm": {
+            "status": "ok",
+            "opportunities": [{
+                "pipeline": "Cursos", "stage": "Proposta enviada", "closed": False,
+                "course": "Auxiliar Veterinário", "payment": "pending",
+                "created_on": "2026-11-30", "updated_on": "2026-12-10",
+            }],
+        },
+        "other_conversations": [{
+            "channel": "WABA - Clínica", "sector": None, "last_activity_on": "2026-10-02",
+            "turns": [{"role": "user", "text": "meu gato precisa de vacina"}],
+        }],
+    }
+
+
+def test_contact_context_valido_e_corpo_entre_16_e_48_kib_sao_aceitos(monkeypatch):
+    client, _ = _client(monkeypatch)
+    payload = _payload()
+    payload["playbook"] = ""
+    payload["contact_context"] = _contact_context()
+    payload["history"] = [{"role": "user", "text": "ç" * 1000}] * 5
+    assert len(json.dumps(payload, separators=(",", ":")).encode()) > 16 * 1024
+    assert _post(client, payload).status_code == 202
+    payload["contact_context"]["crm"] = {"status": "unavailable", "opportunities": []}
+    payload["contact_context"]["other_conversations"] = []
+    assert _post(client, payload).status_code == 202
+
+
+@pytest.mark.parametrize("mutate", [
+    lambda c: c.update(extra=1),
+    lambda c: c["crm"]["opportunities"][0].update(amount=1200),
+    lambda c: c["crm"]["opportunities"][0].update(payment="refunded"),
+    lambda c: c["crm"]["opportunities"][0].update(created_on="2026-13-01"),
+    lambda c: c["crm"]["opportunities"][0].update(updated_on="2026-12-10T00:00:00"),
+    lambda c: c["crm"]["opportunities"][0].update(closed="false"),
+    lambda c: c["crm"]["opportunities"][0].update(stage="x" * 81),
+    lambda c: c["crm"]["opportunities"][0].update(course=""),
+    lambda c: c["crm"]["opportunities"][0].pop("course"),
+    lambda c: c["crm"].update(opportunities=c["crm"]["opportunities"] * 11),
+    lambda c: c["crm"].update(status="unavailable"),
+    lambda c: c["other_conversations"][0].update(turns=[]),
+    lambda c: c["other_conversations"][0].update(turns=[{"role": "bot", "text": "oi"}] * 9),
+    lambda c: c["other_conversations"][0].update(channel=""),
+    lambda c: c.update(other_conversations=c["other_conversations"] * 6),
+    lambda c: c.pop("crm"),
+])
+def test_contact_context_fora_do_contrato_retorna_422(monkeypatch, mutate):
+    client, _ = _client(monkeypatch)
+    payload = _payload()
+    payload["contact_context"] = _contact_context()
+    mutate(payload["contact_context"])
+    assert _post(client, payload).status_code == 422
+
+
+def test_contact_context_null_equivale_a_ausente(monkeypatch):
+    client, _ = _client(monkeypatch)
+    payload = _payload()
+    payload["contact_context"] = None
+    assert _post(client, payload).status_code == 202
 
 
 def test_ingresso_interrompe_stream_acima_do_limite_sem_criar_callback(monkeypatch):

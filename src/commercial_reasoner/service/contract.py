@@ -16,11 +16,19 @@ import hmac
 import json
 import math
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from enum import Enum
-from typing import Literal, Optional, Union
+from typing import Annotated, Literal, Optional, Union
 
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    field_validator,
+    model_validator,
+)
 
 # Namespace fixo para uuid5 -> event_id deterministico por correlation_token.
 # Deterministico = idempotente: um retry do LATE (mesmo token) produz o MESMO
@@ -100,6 +108,54 @@ class GroundedFacts(StrictContractModel):
         return [float(value) for value in values]
 
 
+def _iso_date(value: str) -> str:
+    # `date` estrito recusaria string no modo Python; o LATE manda YYYY-MM-DD.
+    if len(value) != 10:
+        raise ValueError("data deve ser YYYY-MM-DD")
+    date.fromisoformat(value)
+    return value
+
+
+IsoDate = Annotated[str, AfterValidator(_iso_date)]
+
+
+class ContactOpportunity(StrictContractModel):
+    # Sem preco (`amount`) por desenho: o historico nunca e fonte de preco.
+    pipeline: str = Field(min_length=1, max_length=80)
+    stage: str = Field(min_length=1, max_length=80)
+    closed: bool
+    course: str | None = Field(min_length=1, max_length=120)
+    payment: Literal["pending", "paid", "failed"] | None
+    created_on: IsoDate
+    updated_on: IsoDate
+
+
+class ContactCrm(StrictContractModel):
+    # `unavailable` = nao se sabe; nunca significa "sem compra".
+    status: Literal["ok", "unavailable"]
+    opportunities: list[ContactOpportunity] = Field(max_length=10)
+
+    @model_validator(mode="after")
+    def unavailable_has_no_opportunities(self):
+        if self.status == "unavailable" and self.opportunities:
+            raise ValueError("crm unavailable exige opportunities vazio")
+        return self
+
+
+class OtherConversation(StrictContractModel):
+    channel: str = Field(min_length=1, max_length=80)
+    sector: str | None = Field(min_length=1, max_length=80)
+    last_activity_on: IsoDate
+    turns: list[Turn] = Field(min_length=1, max_length=8)
+
+
+class ContactContext(StrictContractModel):
+    # Evidencia do que ja aconteceu com o contato; nunca fonte de preco,
+    # prazo, vaga ou atributo da oferta (SPEC LATE 2026-12-12, #5826).
+    crm: ContactCrm
+    other_conversations: list[OtherConversation] = Field(max_length=5)
+
+
 class ReasonRequest(StrictContractModel):
     _retry_reason: Literal["experience", "goal", "unsupported"] | None = PrivateAttr(default=None)
     _provider_deadline: float | None = PrivateAttr(default=None)
@@ -111,6 +167,8 @@ class ReasonRequest(StrictContractModel):
     playbook: str | None = None
     rapport: RapportT = None
     stage: str = Field(min_length=1, max_length=100)
+    # Ausente com a chave do LATE desligada; `null` equivale a ausente.
+    contact_context: ContactContext | None = None
 
     @field_validator("playbook", mode="before")
     @classmethod

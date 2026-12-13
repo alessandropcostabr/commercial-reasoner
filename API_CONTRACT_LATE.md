@@ -22,7 +22,7 @@ LATE  ◄──POST webhook──  engine        (engine devolve resposta + meta
 
 ## 2. Request — `POST /reason` (LATE → engine)
 
-Antes do parse, a engine aceita no máximo 16 KiB em até 5 segundos e exige exatamente um
+Antes do parse, a engine aceita no máximo 48 KiB em até 5 segundos e exige exatamente um
 `Webhook-Signature: base64(hmac-sha256(rawBody, ingress-secret))`. A assinatura usa
 os bytes crus recebidos. Corpo grande retorna 413 e o prazo excedido retorna 408.
 Assinatura ausente, duplicada,
@@ -44,6 +44,7 @@ Corpo JSON:
 | `playbook` | string UTF-8 até 2 KiB | não durante a transição | instruções da mesma configuração conta+setor; `""` suprime o playbook global |
 | `rapport` | `null`, número finito ou objeto JSON | não | objeto até 2 KiB/profundidade 3 |
 | `stage` | string 1..100 | sim | estágio de venda atual, ecoado sem validar a FSM |
+| `contact_context` | objeto fechado (ver abaixo) ou `null` | não | vida do contato no LATE; ausente (ou `null`) quando a chave do LATE está desligada |
 
 > **Forma EXATA de `grounded_facts`:** a engine rejeita chaves desconhecidas e coerção de tipos.
 > Enviar exatamente:
@@ -65,6 +66,31 @@ validação adicional no consumidor.
 `null`, tipo não string, UTF-8 inválido e mais de 2.048 bytes retornam 422 antes
 de criar task. A ausência do campo ainda aceita o arquivo global para callers
 antigos; o LATE novo sempre envia a chave, inclusive `""`.
+
+> **Forma EXATA de `contact_context`** (SPEC LATE de 12/12/2026, tarefa #5826):
+> ```json
+> {
+>   "crm": {
+>     "status": "ok",
+>     "opportunities": [{ "pipeline": "string", "stage": "string", "closed": false,
+>       "course": "string|null", "payment": "pending|paid|failed|null",
+>       "created_on": "YYYY-MM-DD", "updated_on": "YYYY-MM-DD" }]
+>   },
+>   "other_conversations": [{ "channel": "string", "sector": "string|null",
+>     "last_activity_on": "YYYY-MM-DD", "turns": [{ "role": "user", "text": "string" }] }]
+> }
+> ```
+> Todas as chaves são obrigatórias e chave extra retorna 422 em qualquer nível.
+> `crm.status` é `ok` (lista vazia = sem oportunidade) ou `unavailable` (não se sabe,
+> nunca "sem compra"; exige `opportunities: []`). Até 10 oportunidades e 5 conversas;
+> cada conversa tem 1..8 `turns` no schema de `history`. `pipeline`, `stage`, `channel`
+> e `sector` têm 1..80 caracteres; `course` tem 1..120; datas são `YYYY-MM-DD` válidas.
+> Não há preço (`amount`) por desenho: o contexto é evidência do que já aconteceu,
+> nunca fonte de preço, prazo, vaga ou atributo da oferta.
+
+Nesta versão a engine valida e aceita `contact_context`, mas ainda não o usa no
+gerador nem no revisor. O uso entra numa entrega seguinte; até lá, ligar a chave
+do LATE só aumenta o corpo, sem mudar a resposta.
 
 ---
 
