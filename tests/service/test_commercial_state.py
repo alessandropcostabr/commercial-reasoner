@@ -464,3 +464,15 @@ def test_mencao_a_secretaria_nao_e_promessa_de_encaminhar():
     env = reason(_request(message="onde retiro o certificado? e qual o conteúdo do curso?", state=_state()), gen, _ok)
     assert env.response_text == (
         "O certificado é retirado na secretaria. Sobre conteúdo do curso, preciso confirmar com a equipe.")
+
+
+@pytest.mark.parametrize("rule", [
+    "Repasse à secretaria as perguntas sobre certificado.",
+    "Transfira para a equipe dúvidas de certificado.",
+    "Passe para a secretaria qualquer pergunta sobre certificado.",
+    "Encaminhe à secretaria perguntas sobre certificado.",
+])
+def test_regra_de_encaminhamento_com_outros_verbos(rule):
+    from commercial_reasoner.service.reasoning import _routed_by_playbook
+    assert _routed_by_playbook("certificado", "Turmas: quarta 19h. " + rule)
+    assert not _routed_by_playbook("certificado", "Turmas: quarta 19h. O certificado é digital.")

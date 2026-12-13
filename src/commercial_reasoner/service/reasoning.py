@@ -113,6 +113,13 @@ def _without_forward_promise(text: str) -> str:
     return " ".join(s for s in sentences if s and not _FORWARD_PROMISE.search(_plain(s)))
 
 
+# Frase do playbook que manda passar um tipo de pedido adiante.
+_ROUTING_RULE = re.compile(
+    r"\b(?:encaminh|repass|transfir|transfer|direcion|redirecion|acion)\w*"
+    r"|\b(?:passe|envie|leve|mande)\b[^.]{0,40}\b(?:secretaria|equipe|atendente|humano|consultor)"
+)
+
+
 def _routed_by_playbook(topic: str, playbook: str | None) -> bool:
     """Falso só para tópico de conteúdo do curso que nenhuma regra de encaminhamento cita.
 
@@ -124,7 +131,7 @@ def _routed_by_playbook(topic: str, playbook: str | None) -> bool:
     found = _CONTENT_TOPIC.findall(_plain(topic))
     if not found:
         return True
-    rules = " ".join(s for s in re.split(r"(?<=[.!?])\s+", playbook or "") if "encaminh" in _plain(s))
+    rules = " ".join(s for s in re.split(r"(?<=[.!?])\s+", playbook or "") if _ROUTING_RULE.search(_plain(s)))
     return any(word[:6] in _plain(rules) for word in found)
 
 
