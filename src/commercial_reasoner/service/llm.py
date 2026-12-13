@@ -305,9 +305,13 @@ _EXTRACT_INSTRUCTION = (
     "(dias ou horários que prefere ou consegue), constraint (restrição de local, orçamento ou "
     "agenda), class_choice (turma escolhida), objection (objeção à compra).\n"
     "value: resumo curto em português, até 160 caracteres. quote: trecho copiado literalmente "
-    "de uma fala em customer_messages que sustenta o fato. source: customer quando o cliente "
+    "de uma fala do cliente em current_conversation ou other_conversations que sustenta o fato. source: customer quando o cliente "
     "declarou; engine_inference quando a fala só faz sentido com a última fala do atendimento "
     "(por exemplo, \"essa mesmo\" depois de uma recomendação), ainda com quote da fala do cliente.\n"
+    "interest é o curso do atendimento atual. goal, class_choice e objection só valem se "
+    "forem sobre esse curso: ignore os que tratam de outro curso, serviço ou setor "
+    "(other_conversations traz canal e setor de cada conversa). experience, "
+    "schedule_preference e constraint são sobre a pessoa e valem de qualquer conversa.\n"
     "Inclua só fatos novos ou que mudaram em relação a state. Uma correção do cliente "
     "(\"agora só consigo aos sábados\") é um fato novo do mesmo kind. Sem declaração, facts vazio."
 )
@@ -317,14 +321,16 @@ def llm_extract(req: ReasonRequest) -> list[dict]:
     started = perf_counter()
     customer = [turn.text for turn in req.history if turn.role == "user"] + [req.message]
     other = [
-        turn.text
+        {"channel": conversation.channel, "sector": conversation.sector,
+         "customer_messages": [turn.text for turn in conversation.turns if turn.role == "user"]}
         for conversation in (req.contact_context.other_conversations if req.contact_context else [])
-        for turn in conversation.turns if turn.role == "user"
     ]
     last_bot = next((turn.text for turn in reversed(req.history) if turn.role != "user"), None)
     data = {
+        "interest": req.commercial_state.interest.course,
         "state": [fact.model_dump(include={"kind", "value"}) for fact in req.commercial_state.facts],
-        "customer_messages": other + customer,
+        "other_conversations": other,
+        "current_conversation": customer,
         "last_agent_message": last_bot,
     }
     messages = [

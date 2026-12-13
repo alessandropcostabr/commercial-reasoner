@@ -142,7 +142,9 @@ def _merge_facts(current: list[CommercialFact], new: list[CommercialFact]):
         if any(old.kind == fact.kind and _flat(old.value) == _flat(fact.value) for old in facts):
             continue
         if fact.kind in SINGLE_VALUE_KINDS:
+            # Um set por kind de valor único em cada update: vale o último proposto.
             facts = [old for old in facts if old.kind != fact.kind]
+            changed = [old for old in changed if old.kind != fact.kind]
         facts.append(fact)
         changed.append(fact)
     return facts[-20:], changed
@@ -182,13 +184,9 @@ def reason(
     ]
     # Sem ordem confiável entre conversas, declarações em conflito ficam desconhecidas.
     declared = set(filter(None, map(stated_experience, earlier)))
-    experience = (
-        stated_experience(req.message) or experience_in(req.rapport)
-        or (declared.pop() if len(declared) == 1 else None)
-    )
     goal_asked = goal_asked_in(req.rapport)
     goal_addressed = goal_asked or any(map(has_declared_goal, [req.message, *earlier]))
-    experience_known = experience is not None
+    from_state = None
     changed: list[CommercialFact] = []
     if req.commercial_state is not None:
         started = perf_counter()
@@ -201,13 +199,16 @@ def reason(
             req, "state", f"state_set={kinds} state_discarded={len(proposed) - len(verified)}", started,
         )
         # O estado também alimenta as travas determinísticas de repetição.
-        kinds_known = {fact.kind for fact in req._state_facts}
-        goal_addressed = goal_addressed or "goal" in kinds_known
-        experience_known = experience_known or "experience" in kinds_known
-        if experience is None:
-            stated = {stated_experience(fact.evidence.quote)
-                      for fact in req._state_facts if fact.kind == "experience"} - {None}
-            experience = stated.pop() if len(stated) == 1 else None
+        goal_addressed = goal_addressed or any(fact.kind == "goal" for fact in req._state_facts)
+        # experience é de valor único: o fato vigente corrige rapport e outras conversas.
+        from_state = next((stated_experience(fact.evidence.quote)
+                           for fact in req._state_facts if fact.kind == "experience"), None)
+    experience = (
+        stated_experience(req.message) or from_state or experience_in(req.rapport)
+        or (declared.pop() if len(declared) == 1 else None)
+    )
+    experience_known = experience is not None or any(
+        fact.kind == "experience" for fact in req._state_facts)
     facts = req._state_facts
     req = req.model_copy(update={
         "rapport": with_qualification(req.rapport, experience, goal_asked),
@@ -231,14 +232,8 @@ def reason(
             gen = generate(req)
         response_text: str = gen["response_text"]
         topic = gen.get("pending_topic")
+        reply = " ".join(filter(None, (response_text, topic and _pending_notice(topic, req))))
         outcome = gen.get("outcome", Outcome.CONTINUE)
-        if req.commercial_state is not None:
-            # Com estado, quem age na pendência é o LATE: nenhuma frase neutra ao cliente.
-            reply = response_text
-            if topic and not response_text.strip():
-                outcome = Outcome.ESCALATE
-        else:
-            reply = " ".join(filter(None, (response_text, topic and _pending_notice(topic, req))))
         if outcome == Outcome.ESCALATE:
             pending_topic = topic if not enrollment_requested else None
             break
@@ -278,12 +273,6 @@ def reason(
 
         if attempt:
             log_reason_decision(req, "attempt", "retry_exhausted", attempt_started)
-
-        if req.commercial_state is not None:
-            # D5: com estado, sem frase neutra; o LATE encaminha sem pendência.
-            outcome = Outcome.ESCALATE
-            gen = GeneratedTurn(response_text="", outcome=outcome, commitment_category=None)
-            break
 
         # A policy do interlocutor ainda pode substituir o fallback por uma
         # cotação determinística. Sem substituição, OUTRO exige revisão.

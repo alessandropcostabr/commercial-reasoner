@@ -137,35 +137,60 @@ def test_revisor_recebe_declaracoes_do_cliente_sem_pendencia(monkeypatch):
     assert "nunca preço" in calls[0][0]["content"]
 
 
-@pytest.mark.parametrize(("generated", "outcome", "pending"), [
-    # Parte útil + ponto sem fonte: segue a parte útil, sem frase neutra.
+NOTICE = "Sobre conteúdo do curso, preciso confirmar com a equipe."
+
+
+@pytest.mark.parametrize(("generated", "outcome", "text", "pending"), [
+    # A fala ao cliente é a de hoje; o estado só acrescenta o campo pending.
     ({"response_text": "As aulas são presenciais.", "pending_topic": "conteúdo do curso"},
-     "continue", {"topic": "conteúdo do curso", "reason": "missing_source"}),
-    # Sem parte útil: encaminha.
+     "continue", f"As aulas são presenciais. {NOTICE}",
+     {"topic": "conteúdo do curso", "reason": "missing_source"}),
     ({"response_text": "", "pending_topic": "conteúdo do curso"},
-     "escalate", {"topic": "conteúdo do curso", "reason": "missing_source"}),
+     "continue", NOTICE, {"topic": "conteúdo do curso", "reason": "missing_source"}),
     # Regra de encaminhamento do playbook.
     ({"response_text": "", "outcome": Outcome.ESCALATE, "pending_topic": "vagas"},
-     "escalate", {"topic": "vagas", "reason": "routing_rule"}),
+     "escalate", "Vou encaminhar para a equipe.", {"topic": "vagas", "reason": "routing_rule"}),
     # Escalate sem ponto nomeado não é pendência.
-    ({"response_text": "", "outcome": Outcome.ESCALATE}, "escalate", None),
+    ({"response_text": "", "outcome": Outcome.ESCALATE}, "escalate", "Vou encaminhar para a equipe.", None),
 ])
-def test_pendencia_com_estado(generated, outcome, pending):
-    env = reason(_request(message="qual o conteúdo do curso e tem vagas?", state=_state()),
-                 lambda _req: GeneratedTurn(**generated), _ok)
-    body = json.loads(serialize(env))
-    assert body["outcome"] == outcome
-    assert body["pending"] == pending
-    assert "Preciso confirmar" not in body["response_text"]
-    if outcome == "continue":
-        assert body["response_text"] == "As aulas são presenciais."
+def test_pendencia_com_estado(generated, outcome, text, pending):
+    message = "qual o conteúdo do curso e tem vagas?"
+    with_state = json.loads(serialize(reason(
+        _request(message=message, state=_state()), lambda _req: GeneratedTurn(**generated), _ok)))
+    without = json.loads(serialize(reason(
+        _request(message=message), lambda _req: GeneratedTurn(**generated), _ok)))
+    assert (with_state["outcome"], with_state["response_text"]) == (outcome, text)
+    assert (without["outcome"], without["response_text"]) == (outcome, text)
+    assert with_state["pending"] == pending
 
 
-def test_revisor_esgotado_com_estado_encaminha_sem_pendencia():
+def test_revisor_esgotado_com_estado_fica_como_hoje_e_sem_pendencia():
     env = reason(_request(state=_state()), _gen(), lambda _req, _draft: ReplyReview(False, False))
     body = json.loads(serialize(env))
-    assert (body["outcome"], body["pending"]) == ("escalate", None)
-    assert "Preciso confirmar" not in body["response_text"]
+    assert (body["outcome"], body["commitment_category"], body["pending"]) == ("continue", "outro", None)
+    assert body["response_text"] == "Preciso confirmar esse detalhe com a equipe."
+
+
+def test_um_set_por_kind_de_valor_unico():
+    message = "prefiro de noite, quer dizer, só aos sábados"
+    proposed = [
+        {"kind": "schedule_preference", "value": "noite", "source": "customer", "quote": "prefiro de noite"},
+        {"kind": "schedule_preference", "value": "sábados", "source": "customer", "quote": "só aos sábados"},
+        {"kind": "constraint", "value": "a", "source": "customer", "quote": "prefiro"},
+        {"kind": "constraint", "value": "b", "source": "customer", "quote": "sábados"},
+    ]
+    env = reason(_request(message=message, state=_state()), _gen(), _ok, lambda _req: proposed)
+    assert [(f["kind"], f["value"]) for f in json.loads(serialize(env))["state_update"]["set"]] == [
+        ("schedule_preference", "sábados"), ("constraint", "a"), ("constraint", "b"),
+    ]
+
+
+def test_quote_do_proprio_estado_nao_conta_como_fala():
+    state = _state(_fact("goal", "clínica", "quero trabalhar em clínica"))
+    proposed = [{"kind": "goal", "value": "hospital", "source": "engine_inference",
+                 "quote": "quero trabalhar em clínica"}]
+    env = reason(_request(message="me fala das turmas", state=state), _gen(), _ok, lambda _req: proposed)
+    assert json.loads(serialize(env))["state_update"]["set"] == []
 
 
 def test_revisor_esgotado_sem_estado_fica_como_hoje():
@@ -213,11 +238,42 @@ def test_estado_persistido_alimenta_as_travas_de_repeticao():
     drafts = iter(["Qual é o seu objetivo com o curso?", "Qual é o seu objetivo com o curso?"])
     env = reason(_request(message="me fala das turmas", state=state),
                  lambda _req: GeneratedTurn(response_text=next(drafts)), _ok)
-    assert env.outcome == Outcome.ESCALATE  # repetiu a pergunta de objetivo nas duas tentativas
+    assert env.response_text == "Preciso confirmar esse detalhe com a equipe."  # repetiu nas duas tentativas
     assert experience_in(env.rapport) == "beginner"
 
     drafts = iter(["Você já tem experiência na área?", "Você já tem experiência na área?"])
     env = reason(_request(message="me fala das turmas", state=_state(
         _fact("experience", "já atua", "trabalho como recepcionista em clínica"))),
                  lambda _req: GeneratedTurn(response_text=next(drafts)), _ok)
-    assert env.outcome == Outcome.ESCALATE
+    assert env.outcome == Outcome.ESCALATE  # trava de experiência já escala hoje
+
+
+def test_experiencia_vigente_do_estado_corrige_rapport_antigo():
+    state = _state(_fact("experience", "já atua", "trabalho na área"))
+    env = reason(_request(message="me fala das turmas", state=state,
+                          rapport={"professional_experience": "beginner"}),
+                 _gen(), _ok)
+    assert experience_in(env.rapport) == "experienced"
+    # Declaração na mensagem atual vence o estado.
+    env = reason(_request(message="nunca trabalhei na área", state=state), _gen(), _ok)
+    assert experience_in(env.rapport) == "beginner"
+
+
+def test_extracao_recebe_interesse_e_origem_das_conversas(monkeypatch):
+    calls = []
+
+    async def provider(request, messages, **kwargs):
+        calls.append(messages)
+        return json.dumps({"facts": []})
+
+    monkeypatch.setattr(llm, "_provider_request", provider)
+    other = {"crm": {"status": "unavailable", "opportunities": []}, "other_conversations": [{
+        "channel": "WABA - Clínica", "sector": "Clínica", "last_activity_on": "2026-11-20",
+        "turns": [{"role": "user", "text": "não quero o banho e tosa"}],
+    }]}
+    llm.llm_extract(_request(state=_state(), contact_context=other))
+    data = json.loads(calls[0][1]["content"])
+    assert data["interest"] == "Auxiliar Veterinário"
+    assert data["other_conversations"] == [{"channel": "WABA - Clínica", "sector": "Clínica",
+                                            "customer_messages": ["não quero o banho e tosa"]}]
+    assert "só valem se" in calls[0][0]["content"]
