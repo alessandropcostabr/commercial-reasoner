@@ -69,6 +69,18 @@ _ENROLLMENT_REQUEST = re.compile(
 )
 
 
+_HUMAN_REQUEST = re.compile(
+    r"\b(?:falar|conversar|atendimento|atender)\b[^.?!]{0,20}\b(?:com|por) "
+    r"(?:uma? |o |a )?(?:pessoa|humano|atendente|alguem|consultora?|secretaria|equipe|vendedora?)\b"
+    r"|\batendente humano\b|\bpessoa de verdade\b"
+)
+
+
+def requests_human(message: str) -> bool:
+    """Pedido explícito de atendimento humano."""
+    return bool(_HUMAN_REQUEST.search(_plain(message)))
+
+
 def requests_enrollment(message: str) -> bool:
     """Reconhece pedidos explícitos sem confundir pesquisa, citação ou negação."""
     return _ENROLLMENT_REQUEST.fullmatch(" ".join(_plain(message).split())) is not None
@@ -129,6 +141,41 @@ def asks_known_experience(reply: str) -> bool:
         if _EXPERIENCE_QUESTION.match(re.split(r"[:,]", question)[-1].strip()):
             return True
     return False
+
+
+# Só predicados de preferência: "qual é a sua dúvida sobre a turma?" não pergunta preferência.
+_SCHEDULE_ASK = re.compile(
+    r"\b(?:prefer\w*|prefira|encaixa\w*|consegue|combina\w*|gostaria|escolhe\w*)\b"
+    r"|\bmelhor (?:para|pra) (?:voce|vc|sua rotina)\b"
+)
+_SCHEDULE_WORD = re.compile(
+    r"\b(?:noites?|manhas?|tardes?|sabados?|quartas?(?:-feiras?)?|dias?|horarios?|turnos?|periodos?|turmas?)\b"
+)
+
+
+_HOUR_DETAIL = re.compile(r"\d|\bhorarios?\b")
+_DAY_PERIOD = re.compile(r"\b(?:noites?|manhas?|tardes?|sabados?|domingos?|segundas?|tercas?|quartas?|quintas?|sextas?)\b")
+
+
+def _asks_schedule(sentence: str, known_hours: bool = True) -> bool:
+    question = _plain(sentence)
+    if not known_hours and _HOUR_DETAIL.search(question) and not _DAY_PERIOD.search(question):
+        return False  # só refina um horário que o cliente ainda não declarou
+    return sentence.endswith("?") and bool(_SCHEDULE_ASK.search(question) and _SCHEDULE_WORD.search(question))
+
+
+def asks_schedule_preference(reply: str, known_hours: bool = True) -> bool:
+    """Pergunta sobre dia, horário ou turma preferidos (não sobre outro assunto).
+
+    Com known_hours falso, uma pergunta sobre horário ("9h ou 14h?") não conta:
+    a preferência guardada só cobre dia ou período.
+    """
+    return any(_asks_schedule(s, known_hours) for s in _SENTENCE_BREAK.split(reply.strip()))
+
+
+def without_schedule_question(reply: str, known_hours: bool = True) -> str:
+    """Tira as perguntas de preferência de horário, mantendo o resto da fala."""
+    return " ".join(s for s in _SENTENCE_BREAK.split(reply.strip()) if s and not _asks_schedule(s, known_hours))
 
 
 def asks_goal_question(reply: str) -> bool:

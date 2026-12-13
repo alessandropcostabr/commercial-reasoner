@@ -35,10 +35,13 @@ from .contract import (
 from .qualification import (
     asks_goal_question,
     asks_known_experience,
+    asks_schedule_preference,
     experience_in,
+    without_schedule_question,
     goal_asked_in,
     has_declared_goal,
     requests_enrollment,
+    requests_human,
     stated_experience,
     with_qualification,
 )
@@ -93,6 +96,62 @@ def _echoed_topic(topic: str, req: ReasonRequest) -> str | None:
     return None
 
 
+# Atributos de conteúdo do curso: sem fonte, são falta de fonte, não pedido a encaminhar.
+_CONTENT_TOPIC = re.compile(
+    r"\b(?:aprend\w*|conteudos?|programa\w*|ementas?|certificad\w*|grade|materias?|disciplinas?|modulos?)\b"
+)
+# Promessa de ação, não menção: "o certificado é retirado na secretaria" fica.
+_FORWARD_PROMISE = re.compile(
+    r"\b(?:vou|vamos|irei|iremos|posso|vou te) (?:\w+ )?(?:encaminh|repass|transfer|passar (?:sua|a|essa) (?:duvida|pergunta))"
+    r"|\bencaminhe[im]\b|\bencaminhamos\b|\bfoi encaminhad"
+)
+
+
+def _without_forward_promise(text: str) -> str:
+    """Tira frases que prometem encaminhar: no caminho continue, ninguém encaminha."""
+    sentences = re.split(r"(?<=[.!?])\s+", text.strip())
+    return " ".join(s for s in sentences if s and not _FORWARD_PROMISE.search(_plain(s)))
+
+
+_TOPIC_FILLER = {
+    "o", "a", "os", "as", "um", "uma", "que", "eu", "vou", "vai", "vamos", "do", "da", "dos", "das",
+    "de", "e", "no", "na", "em", "para", "pra", "sobre", "curso", "qual", "quais", "como", "o",
+    "meu", "minha", "voce", "tem", "ter", "isso", "esse", "essa", "sera", "seria", "nele", "nela",
+}
+# Frase do playbook que manda passar um tipo de pedido adiante.
+_ROUTING_RULE = re.compile(
+    r"\b(?:encaminh|repass|transfir|transfer|direcion|redirecion|acion)\w*"
+    r"|\b(?:passe|envie|leve|mande)\b[^.]{0,40}\b(?:secretaria|equipe|atendente|humano|consultor)"
+)
+
+
+def _routed_by_playbook(topic: str, playbook: str | None) -> bool:
+    """Falso só para tópico de conteúdo do curso quando nenhuma regra de encaminhamento cita conteúdo.
+
+    O escalate do gerador fica como hoje para qualquer outro tópico (vagas,
+    disponibilidade, outra turma...): sinônimos não precisam casar com a regra.
+    """
+    # ponytail: lista fixa de atributos de conteúdo; trocar por regras estruturadas
+    # de encaminhamento na config da conta se outra categoria errar do mesmo jeito.
+    words = re.findall(r"[a-z0-9]+", _plain(topic))
+    # Só tópico puramente de conteúdo deixa de escalar; misturado com outro pedido
+    # ("vagas e conteúdo"), o escalate do gerador fica como hoje.
+    if not words or any(not _CONTENT_TOPIC.fullmatch(w) and w not in _TOPIC_FILLER for w in words):
+        return True
+    rules = " ".join(s for s in re.split(r"(?<=[.!?])\s+", playbook or "") if _ROUTING_RULE.search(_plain(s)))
+    if re.search(r"\b(?:todas?|todos|qualquer|quaisquer)\b", _plain(rules)):
+        return True  # regra ampla ("todas as dúvidas"): na dúvida, escala como hoje
+    # Uma só categoria: regra que cita qualquer atributo de conteúdo cobre todos
+    # ("conteúdo do curso" cobre "o que vou aprender"); na dúvida, escala como hoje.
+    return bool(_CONTENT_TOPIC.search(_plain(rules)))
+
+
+def _key_words(text: str) -> set[str]:
+    """Palavras que identificam o valor: ≥4 letras ou com dígito ("19h")."""
+    return {w.rstrip("s") for w in re.findall(r"[a-z0-9]+", _plain(text))
+            if len(w) >= 4 or any(c.isdigit() for c in w)}
+
+
 def _flat(text: str) -> str:
     return " ".join(_plain(text).split())
 
@@ -129,9 +188,14 @@ def _verified_facts(req: ReasonRequest, proposed: list[dict]) -> list[Commercial
             if on is None:
                 continue
             evidence = {"where": "other_conversation", "on": on}
+        source = item.get("source")
+        value = item.get("value")
+        # Declaração sem nenhuma palavra do valor na fala ("essa mesmo") é inferência.
+        if source == "customer" and isinstance(value, str) and not (_key_words(value) & _key_words(needle)):
+            source = "engine_inference"
         try:
             facts.append(CommercialFact.model_validate({
-                "kind": item.get("kind"), "value": item.get("value"), "source": item.get("source"),
+                "kind": item.get("kind"), "value": value, "source": source,
                 "evidence": {**evidence, "quote": needle},
             }))
         except ValidationError:
@@ -225,6 +289,9 @@ def reason(
     )
     experience_known = experience is not None or any(
         fact.kind == "experience" for fact in req._state_facts)
+    schedule_facts = [f for f in req._state_facts if f.kind in ("schedule_preference", "class_choice")]
+    schedule_known = bool(schedule_facts)
+    known_hours = any(re.search(r"\d|\bhorario", _plain(f.value + " " + f.evidence.quote)) for f in schedule_facts)
     facts = req._state_facts
     req = req.model_copy(update={
         "rapport": with_qualification(req.rapport, experience, goal_asked),
@@ -247,7 +314,21 @@ def reason(
         else:
             gen = generate(req)
         response_text: str = gen["response_text"]
+        if schedule_known and asks_schedule_preference(response_text, known_hours):
+            # Preferência já declarada: a pergunta sai da fala, sem nova chamada ao modelo.
+            log_reason_decision(req, "attempt", "schedule_question_removed", attempt_started)
+            response_text = without_schedule_question(response_text, known_hours)
         topic = gen.get("pending_topic")
+        if (gen.get("outcome") == Outcome.ESCALATE and topic and not enrollment_requested
+                and not requests_human(req.message) and not _routed_by_playbook(topic, req.playbook)):
+            # O ponto não está entre os pedidos que o playbook manda encaminhar:
+            # é falta de fonte, tratada como hoje (frase de confirmação).
+            log_reason_decision(req, "attempt", "routing_not_in_playbook", attempt_started)
+            # A fala foi escrita para um encaminhamento que não acontece: sai só a confirmação.
+            gen = GeneratedTurn({**gen, "outcome": Outcome.CONTINUE, "response_text": ""})
+            response_text = ""
+        if topic and gen.get("outcome", Outcome.CONTINUE) != Outcome.ESCALATE:
+            response_text = _without_forward_promise(response_text)
         reply = " ".join(filter(None, (response_text, topic and _pending_notice(topic, req))))
         outcome = gen.get("outcome", Outcome.CONTINUE)
         if outcome == Outcome.ESCALATE:
@@ -265,13 +346,20 @@ def reason(
                 break
             req._retry_reason = "experience"
             continue
-        if verify is None:
+        # A fala era só a pergunta de horário removida: nova tentativa, depois o fallback.
+        emptied = not reply.strip()
+        if emptied and not attempt:
+            log_reason_decision(req, "attempt", "schedule_question_only", attempt_started)
+            req._retry_reason = "schedule"
+            continue
+        if verify is None and not emptied:
             log_reason_decision(req, "attempt", "accepted", attempt_started)
             response_text, pending_topic = reply, topic
             break
 
         # Só a parte afirmativa vai ao revisor; sem ela não há o que verificar.
-        review = verify(req, response_text) if response_text else ReplyReview(True, False)
+        review = None if emptied else (
+            verify(req, response_text) if response_text else ReplyReview(True, False))
         if review is not None:
             # A revisão recebe a fala do cliente como contexto factual. Julgue a
             # sondagem somente no rascunho, sem herdar a intenção dessa fala.

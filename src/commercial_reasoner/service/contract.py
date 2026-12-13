@@ -196,7 +196,7 @@ class CommercialState(StrictContractModel):
 
 
 class ReasonRequest(StrictContractModel):
-    _retry_reason: Literal["experience", "goal", "unsupported"] | None = PrivateAttr(default=None)
+    _retry_reason: Literal["experience", "goal", "unsupported", "schedule"] | None = PrivateAttr(default=None)
     _provider_deadline: float | None = PrivateAttr(default=None)
     _attempt: int = PrivateAttr(default=1)
     _state_facts: list[CommercialFact] = PrivateAttr(default_factory=list)

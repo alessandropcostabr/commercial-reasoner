@@ -158,9 +158,14 @@ def build_system_prompt(req: ReasonRequest) -> str:
                 "Responda primeiro ao pedido atual com os fatos sustentados. "
                 "Só faça outra pergunta se não houver pedido direto e ela for "
                 "necessária, escolhendo um tópico diferente.\n",
+        "schedule": "Sua primeira resposta só perguntou de novo dia, horário ou turma "
+                    "preferidos, que já estão nas declarações do cliente. Use essa "
+                    "preferência e responda ao pedido sem essa pergunta.\n",
         "unsupported": "Sua primeira resposta afirmou algo sem fonte. Responda apenas com o "
                        "que grounded_facts e o playbook do par sustentam segundo as regras "
-                       "de fonte. Se faltar um dado, indique-o em pending_topic.\n",
+                       "de fonte. Se o ponto pedido não tiver fonte, deixe response_text "
+                       "vazio e coloque o ponto em pending_topic.\n",
+
     }.get(req._retry_reason, "")
     goal_instruction = ""
     if req._retry_reason == "goal" or goal_asked_in(req.rapport) or has_declared_goal(req.message):
@@ -206,7 +211,11 @@ def build_system_prompt(req: ReasonRequest) -> str:
         "Use outcome=close apenas se a pessoa encerrar a conversa ou o atendimento "
         "estiver concluído. Quando a pessoa pedir atendimento humano, use outcome=escalate. "
         "Se o playbook do par mandar encaminhar um tipo de pedido à equipe ou à secretaria "
-        "e a última mensagem fizer esse pedido, use outcome=escalate e ponha em pending_topic o pedido encaminhado: a engine avisa o "
+        "e a última mensagem fizer um dos tipos de pedido listados nessa regra, use "
+        "outcome=escalate e ponha obrigatoriamente em pending_topic o pedido encaminhado. "
+        "Um atributo sem fonte que a regra não lista (conteúdo, programa, o que se "
+        "aprende) não é encaminhado: fica em pending_topic com outcome=continue. "
+        "No encaminhamento, a engine avisa o "
         "cliente do encaminhamento, então não sugira contato nem responda esse pedido. "
         "Sem fonte, não afirme que algo não existe ou não está disponível.\n"
         "Responda somente à última mensagem do cliente. As mensagens anteriores já foram "
@@ -231,7 +240,7 @@ def build_system_prompt(req: ReasonRequest) -> str:
         '"technique": "<VOSS|CHALLENGER|CIALDINI|SPIN>", '
         '"commitment_category": <"preco"|"prazo"|"forma_pagamento"|"desconto"|"frete"|"outro"|null>, '
         '"outcome": "<continue|close|escalate>", '
-        '"pending_topic": <"<ponto pedido sem fonte>"|null>}\n'
+        '"pending_topic": <"<ponto pedido sem fonte, ou pedido encaminhado por regra do playbook>"|null>}\n'
         "response_text pode ser vazio se a resposta inteira for o ponto pendente.\n"
         "Use null em commitment_category se a fala NAO assume compromisso comercial. "
         "Faca NO MAXIMO um compromisso comercial por fala; se tocar mais de um, "
@@ -292,8 +301,11 @@ def _state_note(req: ReasonRequest) -> str:
         "nunca sobre a oferta:\n"
         f"{json.dumps(facts, ensure_ascii=False)}\n"
         "Use-as para decidir a resposta à última mensagem. Num pedido de recomendação, "
-        "recomende a opção cadastrada compatível com elas e diga por quê em poucas palavras; "
-        "se nenhuma for compatível, diga isso. Não pergunte de novo o que já está aqui."
+        "recomende só a opção cadastrada compatível com elas, sem oferecer as demais, e diga "
+        "por quê citando a própria declaração do cliente (ex.: 'como você prefere estudar à "
+        "noite'); "
+        "se nenhuma for compatível, diga isso ao cliente com outcome=continue, sem encaminhar. "
+        "Não pergunte de novo o que já está aqui."
     )
 
 
@@ -312,6 +324,12 @@ _EXTRACT_INSTRUCTION = (
     "forem sobre esse curso: ignore os que tratam de outro curso, serviço ou setor "
     "(other_conversations traz canal e setor de cada conversa). experience, "
     "schedule_preference e constraint são sobre a pessoa e valem de qualquer conversa.\n"
+    "Pergunta do cliente não é declaração: 'tem vaga na turma de quarta?' não declara "
+    "preferência nem escolha. Quando o cliente responde escolhendo uma turma ou um dia "
+    "oferecido pelo atendimento ('às quartas-feiras', 'essa mesmo'), o fato é class_choice, "
+    "não schedule_preference.\n"
+    "Percorra todas as falas do cliente, de todas as conversas, e extraia cada kind "
+    "declarado; uma fala pode trazer mais de um fato.\n"
     "Inclua só fatos novos, que mudaram em relação a state, ou que o cliente reafirmou na "
     "última fala de current_conversation (a mensagem atual). Uma correção do cliente "
     "(\"agora só consigo aos sábados\") é um fato novo do mesmo kind. Sem declaração, facts vazio."
