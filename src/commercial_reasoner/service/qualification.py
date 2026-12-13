@@ -28,9 +28,12 @@ _EXPERIENCE_QUESTION = re.compile(
     r"|(?:e|se considera) iniciante)\b"
 )
 _DIRECT_GOAL_QUESTION = re.compile(
-    r"^(?:qual (?:e )?(?:o )?seu objetivo|seu objetivo (?:e|seria)"
-    r"|o que (?:te|voce) (?:trouxe|busca|interessa mais)"
-    r"|o que te (?:motivou|levou) (?:a |para ))\b"
+    r"^(?:qual (?:e |seria )?(?:o |a )?(?:seu |sua )?(?:objetivo|motivacao|proposito|finalidade)"
+    r"|(?:seu objetivo|sua motivacao) (?:e|seria)"
+    r"|o que (?:te|voce) (?:trouxe|busca|interessa mais|motiva)"
+    r"|o que (?:te|voce) (?:motivou|levou) (?:a |para )"
+    r"|por que (?:voce )?(?:quer|deseja|pretende|decidiu|resolveu|escolheu|se interessou|esta interessad[oa])"
+    r"|(?:para|pra) que (?:voce )?(?:quer|pretende|vai usar))\b"
 )
 _GOAL_QUESTION_START = re.compile(
     r"^(?:(?:voce )?(?:ja )?(?:quer|prefere|pretende|pensa em|gostaria de)|como (?:voce )?quer usar)\b"

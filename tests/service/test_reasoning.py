@@ -4,6 +4,7 @@ import uuid
 import pytest
 
 from commercial_reasoner.service.contract import CommitmentCategory, Outcome, ReasonRequest, Technique, Turn
+from commercial_reasoner.service.qualification import asks_goal_question
 from commercial_reasoner.service.reasoning import GeneratedTurn, ReplyReview, reason
 
 
@@ -435,7 +436,20 @@ def test_erro_de_objetivo_do_avaliador_nao_bloqueia_nem_marca_sondagem(rapport, 
 @pytest.mark.parametrize("draft", [
     "Você quer conhecer a profissão ou atuar na área? 🐾",
     "O que te motivou a escolher a profissão?",
+    "Qual é a sua motivação para fazer o curso?",
+    "Por que você quer fazer o curso?",
+    "Pra que você pretende usar o curso?",
 ])
 def test_objetivo_no_rascunho_conta_mesmo_sem_marcacao_do_avaliador(draft):
     first = reason(_req(), _gen(draft), lambda *_: ReplyReview(True, False))
     assert first.rapport["goal_question_asked"] is True
+
+
+@pytest.mark.parametrize("draft", [
+    "Qual é a sua dúvida?",
+    "Qual horário você prefere?",
+    "Por que não?",
+    "Você quer saber o preço?",
+])
+def test_pergunta_comum_nao_conta_como_objetivo(draft):
+    assert not asks_goal_question(draft)
