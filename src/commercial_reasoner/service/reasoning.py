@@ -103,9 +103,20 @@ def reason(
     generate: GenerateFn = _stub_generate,
     verify: ReviewFn | None = None,
 ) -> ResponseEnvelope:
-    experience = stated_experience(req.message) or experience_in(req.rapport)
+    # O que o cliente declarou em outra conversa conta como já respondido.
+    earlier = [
+        turn.text
+        for conversation in (req.contact_context.other_conversations if req.contact_context else [])
+        for turn in conversation.turns if turn.role == "user"
+    ]
+    # Sem ordem confiável entre conversas, declarações em conflito ficam desconhecidas.
+    declared = set(filter(None, map(stated_experience, earlier)))
+    experience = (
+        stated_experience(req.message) or experience_in(req.rapport)
+        or (declared.pop() if len(declared) == 1 else None)
+    )
     goal_asked = goal_asked_in(req.rapport)
-    goal_addressed = goal_asked or has_declared_goal(req.message)
+    goal_addressed = goal_asked or any(map(has_declared_goal, [req.message, *earlier]))
     req = req.model_copy(update={
         "rapport": with_qualification(req.rapport, experience, goal_asked),
     })

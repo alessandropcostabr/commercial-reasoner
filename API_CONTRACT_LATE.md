@@ -98,9 +98,20 @@ antigos; o LATE novo sempre envia a chave, inclusive `""`.
 > Não há preço (`amount`) por desenho: o contexto é evidência do que já aconteceu,
 > nunca fonte de preço, prazo, vaga ou atributo da oferta.
 
-Nesta versão a engine valida e aceita `contact_context`, mas ainda não o usa no
-gerador nem no revisor. O uso entra numa entrega seguinte; até lá, ligar a chave
-do LATE só aumenta o corpo, sem mudar a resposta.
+Uso na engine:
+
+- o gerador recebe o contexto como evidência do que já aconteceu: não pergunta de
+  novo o que o cliente declarou em outra conversa, reconhece quem já comprou
+  (`closed`, `payment`), não repete cotação recente sem motivo e não comenta
+  conversa de outro setor se o cliente não trouxer o assunto;
+- `crm.status = "unavailable"` é desconhecido, nunca "sem compra";
+- o revisor aceita afirmações sobre o histórico do próprio cliente sustentadas
+  pelo contexto, mas preço continua vindo só de `grounded_facts` e atributo do
+  curso só do `playbook`;
+- objetivo e experiência declarados pelo cliente em outra conversa contam como já
+  informados na trava determinística de repetição.
+
+Sem o campo, gerador e revisor recebem exatamente o mesmo prompt de antes.
 
 ---
 
