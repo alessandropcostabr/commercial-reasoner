@@ -423,6 +423,7 @@ def test_promessa_de_encaminhar_sai_da_fala_com_pendencia():
     ("o que eu vou aprender", False),
     ("conteúdo do curso", False),
     ("certificado", False),
+    ("vagas e conteúdo do curso", True),
 ])
 def test_so_conteudo_fora_da_regra_deixa_de_escalar(topic, routed):
     from commercial_reasoner.service.reasoning import _routed_by_playbook
@@ -475,3 +476,9 @@ def test_regra_de_encaminhamento_com_outros_verbos(rule):
     from commercial_reasoner.service.reasoning import _routed_by_playbook
     assert _routed_by_playbook("certificado", "Turmas: quarta 19h. " + rule)
     assert not _routed_by_playbook("certificado", "Turmas: quarta 19h. O certificado é digital.")
+
+
+def test_declaracao_numerica_continua_do_cliente():
+    proposed = [{"kind": "schedule_preference", "value": "19h", "source": "customer", "quote": "Só posso às 19h."}]
+    env = reason(_request(message="Só posso às 19h.", state=_state()), _gen(), _ok, lambda _req: proposed)
+    assert json.loads(serialize(env))["state_update"]["set"][0]["source"] == "customer"

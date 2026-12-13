@@ -113,6 +113,11 @@ def _without_forward_promise(text: str) -> str:
     return " ".join(s for s in sentences if s and not _FORWARD_PROMISE.search(_plain(s)))
 
 
+_TOPIC_FILLER = {
+    "o", "a", "os", "as", "um", "uma", "que", "eu", "vou", "vai", "vamos", "do", "da", "dos", "das",
+    "de", "e", "no", "na", "em", "para", "pra", "sobre", "curso", "qual", "quais", "como", "o",
+    "meu", "minha", "voce", "tem", "ter", "isso", "esse", "essa", "sera", "seria", "nele", "nela",
+}
 # Frase do playbook que manda passar um tipo de pedido adiante.
 _ROUTING_RULE = re.compile(
     r"\b(?:encaminh|repass|transfir|transfer|direcion|redirecion|acion)\w*"
@@ -128,13 +133,21 @@ def _routed_by_playbook(topic: str, playbook: str | None) -> bool:
     """
     # ponytail: lista fixa de atributos de conteúdo; trocar por regras estruturadas
     # de encaminhamento na config da conta se outra categoria errar do mesmo jeito.
-    found = _CONTENT_TOPIC.findall(_plain(topic))
-    if not found:
+    words = re.findall(r"[a-z0-9]+", _plain(topic))
+    # Só tópico puramente de conteúdo deixa de escalar; misturado com outro pedido
+    # ("vagas e conteúdo"), o escalate do gerador fica como hoje.
+    if not words or any(not _CONTENT_TOPIC.fullmatch(w) and w not in _TOPIC_FILLER for w in words):
         return True
     rules = " ".join(s for s in re.split(r"(?<=[.!?])\s+", playbook or "") if _ROUTING_RULE.search(_plain(s)))
     # Uma só categoria: regra que cita qualquer atributo de conteúdo cobre todos
     # ("conteúdo do curso" cobre "o que vou aprender"); na dúvida, escala como hoje.
     return bool(_CONTENT_TOPIC.search(_plain(rules)))
+
+
+def _key_words(text: str) -> set[str]:
+    """Palavras que identificam o valor: ≥4 letras ou com dígito ("19h")."""
+    return {w.rstrip("s") for w in re.findall(r"[a-z0-9]+", _plain(text))
+            if len(w) >= 4 or any(c.isdigit() for c in w)}
 
 
 def _flat(text: str) -> str:
@@ -176,9 +189,7 @@ def _verified_facts(req: ReasonRequest, proposed: list[dict]) -> list[Commercial
         source = item.get("source")
         value = item.get("value")
         # Declaração sem nenhuma palavra do valor na fala ("essa mesmo") é inferência.
-        if source == "customer" and isinstance(value, str) and not (
-            {w for w in _tokens(value) if len(w) >= 4} & set(_tokens(needle))
-        ):
+        if source == "customer" and isinstance(value, str) and not (_key_words(value) & _key_words(needle)):
             source = "engine_inference"
         try:
             facts.append(CommercialFact.model_validate({
