@@ -428,8 +428,7 @@ def test_so_conteudo_fora_da_regra_deixa_de_escalar(topic, routed):
     from commercial_reasoner.service.reasoning import _routed_by_playbook
     playbook = "Encaminhe à secretaria perguntas sobre disponibilidade ou outra turma."
     assert _routed_by_playbook(topic, playbook) is routed
-    assert _routed_by_playbook(topic, playbook + " Encaminhe também dúvidas sobre conteúdo e certificado.") is (
-        routed or "aprender" not in topic)
+    assert _routed_by_playbook(topic, playbook + " Encaminhe também dúvidas sobre conteúdo do curso.")
 
 
 def test_fala_so_com_pergunta_de_horario_tenta_de_novo_e_nunca_sai_vazia():

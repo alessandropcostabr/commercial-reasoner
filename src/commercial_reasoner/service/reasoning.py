@@ -121,7 +121,7 @@ _ROUTING_RULE = re.compile(
 
 
 def _routed_by_playbook(topic: str, playbook: str | None) -> bool:
-    """Falso só para tópico de conteúdo do curso que nenhuma regra de encaminhamento cita.
+    """Falso só para tópico de conteúdo do curso quando nenhuma regra de encaminhamento cita conteúdo.
 
     O escalate do gerador fica como hoje para qualquer outro tópico (vagas,
     disponibilidade, outra turma...): sinônimos não precisam casar com a regra.
@@ -132,7 +132,9 @@ def _routed_by_playbook(topic: str, playbook: str | None) -> bool:
     if not found:
         return True
     rules = " ".join(s for s in re.split(r"(?<=[.!?])\s+", playbook or "") if _ROUTING_RULE.search(_plain(s)))
-    return any(word[:6] in _plain(rules) for word in found)
+    # Uma só categoria: regra que cita qualquer atributo de conteúdo cobre todos
+    # ("conteúdo do curso" cobre "o que vou aprender"); na dúvida, escala como hoje.
+    return bool(_CONTENT_TOPIC.search(_plain(rules)))
 
 
 def _flat(text: str) -> str:
