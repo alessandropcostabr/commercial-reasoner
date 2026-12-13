@@ -118,12 +118,15 @@ def _verified_facts(req: ReasonRequest, proposed: list[dict]) -> list[Commercial
         if not isinstance(quote, str) or not quote.strip() or item.get("kind") == "pending_question":
             continue
         needle = quote.strip()
+        # Escolha de turma e objeção só valem ditas na mensagem atual: o history
+        # não traz data e pode guardar a escolha de uma turma já encerrada.
+        if item.get("kind") in ("class_choice", "objection") and needle not in req.message:
+            continue
         if any(needle in text for text in current):
             evidence = {"where": "current_conversation", "on": date.today().isoformat()}
         else:
             on = next((day for day, text in other if needle in text), None)
-            # Escolha de turma e objeção são do atendimento atual, nunca de outra conversa.
-            if on is None or item.get("kind") in ("class_choice", "objection"):
+            if on is None:
                 continue
             evidence = {"where": "other_conversation", "on": on}
         try:
@@ -145,7 +148,9 @@ def _merge_facts(current: list[CommercialFact], new: list[CommercialFact], messa
     facts, changed = list(current), []
     filled = {fact.kind for fact in current}
     for fact in new:
-        if any(old.kind == fact.kind and _flat(old.value) == _flat(fact.value) for old in facts):
+        # Reafirmação na mensagem atual volta no set, para o LATE datar o valor de novo.
+        same = any(old.kind == fact.kind and _flat(old.value) == _flat(fact.value) for old in facts)
+        if same and fact.evidence.quote not in message:
             continue
         if fact.kind in SINGLE_VALUE_KINDS and fact.kind in filled and fact.evidence.quote not in message:
             continue

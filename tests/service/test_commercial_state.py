@@ -109,11 +109,15 @@ def test_correcao_substitui_e_vai_na_nota_antes_da_mensagem(monkeypatch):
     assert [f["value"] for f in json.loads(serialize(env))["state_update"]["set"]] == ["só aos sábados"]
 
 
-def test_fato_repetido_nao_volta_no_set():
+def test_fato_repetido_so_volta_no_set_se_reafirmado_na_mensagem_atual():
     current = _fact("goal", "trabalhar em clínica", "clínica")
+    history = [{"role": "user", "text": "quero clínica"}]
+    proposed = [{"kind": "goal", "value": "Trabalhar em clínica", "source": "customer", "quote": "quero clínica"}]
+    env = reason(_request(state=_state(current), history=history), _gen(), _ok, lambda _req: proposed)
+    assert json.loads(serialize(env))["state_update"]["set"] == []
     proposed = [{"kind": "goal", "value": "Trabalhar em clínica", "source": "customer", "quote": "qual turma"}]
     env = reason(_request(state=_state(current)), _gen(), _ok, lambda _req: proposed)
-    assert json.loads(serialize(env))["state_update"]["set"] == []
+    assert [f["value"] for f in json.loads(serialize(env))["state_update"]["set"]] == ["Trabalhar em clínica"]
 
 
 def test_revisor_recebe_declaracoes_do_cliente_sem_pendencia(monkeypatch):
@@ -309,3 +313,14 @@ def test_topico_da_propria_mensagem_e_cortado_em_120_pontos_de_codigo():
     message = "ção🐾" * 100
     env = reason(_request(message=message, state=_state()), _gen("", pending_topic="outra coisa"), _ok)
     assert json.loads(serialize(env))["pending"]["topic"] == message[:120]
+
+
+def test_escolha_de_turma_do_history_e_descartada():
+    history = [{"role": "user", "text": "quero a turma de sábado"}, {"role": "bot", "text": "Certo."}]
+    proposed = [
+        {"kind": "class_choice", "value": "sábado", "source": "customer", "quote": "quero a turma de sábado"},
+        {"kind": "class_choice", "value": "quarta", "source": "engine_inference", "quote": "essa mesmo"},
+    ]
+    env = reason(_request(message="essa mesmo", state=_state(), history=history), _gen(), _ok,
+                 lambda _req: proposed)
+    assert [f["value"] for f in json.loads(serialize(env))["state_update"]["set"]] == ["quarta"]
