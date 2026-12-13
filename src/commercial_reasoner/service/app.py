@@ -29,7 +29,7 @@ from .contract import ReasonRequest, make_event_id, serialize, sign
 app = FastAPI(title="Commercial Reasoner - contrato LATE + gate + reasoning")
 logger = logging.getLogger(__name__)
 
-MAX_REASON_BYTES = 16 * 1024
+MAX_REASON_BYTES = 48 * 1024  # 48 KiB comporta contact_context (SPEC LATE #5826)
 BODY_TIMEOUT_SECONDS = 5
 CALLBACK_TIMEOUT_SECONDS = 10
 
