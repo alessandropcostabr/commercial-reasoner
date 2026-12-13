@@ -55,20 +55,25 @@ _REVIEW_TEXT = "Preciso confirmar esse detalhe com a equipe."
 _logger = logging.getLogger("uvicorn.error.commercial_reasoner")
 
 
-def _words(text: str) -> set[str]:
-    return {word.rstrip("s") for word in re.findall(r"[a-z]+", _plain(text)) if len(word) > 3}
+def _tokens(text: str) -> list[str]:
+    return [word.rstrip("s") for word in re.findall(r"[a-z]+", _plain(text))]
 
 
 def _pending_notice(topic: str, req: ReasonRequest) -> str:
     """Frase determinística para o ponto sem fonte (o revisor não julga incerteza).
 
-    O tópico vem do gerador sem revisão: só sai se repetir palavras do cliente,
-    senão vira a frase genérica, que não descreve a oferta.
+    O tópico vem do gerador sem revisão: só sai se for um trecho contínuo de uma
+    fala do cliente (artigo inicial à parte), senão vira a frase genérica.
     """
     topic = topic.strip().rstrip(".?!").strip()
-    words = _words(topic)
-    said = _words(" ".join([*(t.text for t in req.history if t.role == "user"), req.message]))
-    if len(topic) <= 60 and re.fullmatch(r"[^\W\d_]+(?: [^\W\d_]+)*", topic) and words and words <= said:
+    words = _tokens(topic)
+    if words[:1] in (["a"], ["o"], ["um"], ["uma"]):
+        words = words[1:]
+    said = [_tokens(t.text) for t in req.history if t.role == "user"] + [_tokens(req.message)]
+    echoed = words and any(
+        spoken[i:i + len(words)] == words for spoken in said for i in range(len(spoken))
+    )
+    if len(topic) <= 60 and re.fullmatch(r"[^\W\d_]+(?: [^\W\d_]+)*", topic) and echoed:
         return f"Sobre {topic[0].lower()}{topic[1:]}, preciso confirmar com a equipe."
     return _REVIEW_TEXT
 

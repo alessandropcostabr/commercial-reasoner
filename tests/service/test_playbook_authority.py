@@ -202,14 +202,18 @@ def _pending(text, topic):
      "O curso é presencial em Vila Ipê. Sobre aulas práticas, preciso confirmar com a equipe."),
     ("", "Aula prática.", "Sobre aula prática, preciso confirmar com a equipe."),
     (None, "aula prática", "Sobre aula prática, preciso confirmar com a equipe."),
-    ("", "a turma de quarta à noite", FALLBACK),
     ("", "aulas práticas inclusas", FALLBACK),
     ("", "prática em 12x", FALLBACK),
     ("", "prática, que está inclusa", FALLBACK),
+    ("", "a turma de quarta à noite", FALLBACK),
+    ("", "a quarta de manhã", "Sobre a quarta de manhã, preciso confirmar com a equipe."),
 ])
 def test_ponto_pendente_vira_frase_da_engine_e_so_a_afirmacao_vai_ao_revisor(monkeypatch, text, topic, reply):
     calls = _mock_provider(monkeypatch, _pending(text, topic), _verdict(True))
-    req = _request(OFFER_WITHOUT_PRACTICE, message="Quero atuar na área, tem aula prática?")
+    req = _request(OFFER_WITHOUT_PRACTICE, message=(
+        "Quero atuar na área, tem aula prática? Não posso ir de noite, só na quarta de manhã. "
+        "A turma já começou?"
+    ))
     envelope = reason(req, llm.llm_generate, llm.llm_verify)
     assert envelope.response_text == reply
     assert envelope.outcome is Outcome.CONTINUE
