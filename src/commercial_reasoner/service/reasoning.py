@@ -73,18 +73,24 @@ def _pending_notice(topic: str, req: ReasonRequest) -> str:
     O tópico vem do gerador sem revisão: só sai se for um trecho contínuo da
     mensagem atual do cliente (artigo inicial à parte), senão vira a frase genérica.
     """
+    topic = _echoed_topic(topic, req)
+    if topic:
+        return f"Sobre {topic[0].lower()}{topic[1:]}, preciso confirmar com a equipe."
+    return _REVIEW_TEXT
+
+
+def _echoed_topic(topic: str, req: ReasonRequest) -> str | None:
+    """O tópico do gerador, se for só letras e trecho contínuo da mensagem atual."""
     topic = topic.strip().rstrip(".?!").strip()
     words = _tokens(topic)
     if words[:1] in (["a"], ["o"], ["um"], ["uma"]):
         words = words[1:]
     # Só a mensagem atual: um ponto de turno anterior já foi tratado.
-    said = [_tokens(req.message)]
-    echoed = words and any(
-        spoken[i:i + len(words)] == words for spoken in said for i in range(len(spoken))
-    )
+    spoken = _tokens(req.message)
+    echoed = words and any(spoken[i:i + len(words)] == words for i in range(len(spoken)))
     if len(topic) <= 60 and re.fullmatch(r"[^\W\d_]+(?: [^\W\d_]+)*", topic) and echoed:
-        return f"Sobre {topic[0].lower()}{topic[1:]}, preciso confirmar com a equipe."
-    return _REVIEW_TEXT
+        return topic
+    return None
 
 
 def _flat(text: str) -> str:
@@ -322,8 +328,9 @@ def _state_fields(req, changed, outcome, gen, pending_topic) -> dict:
     if pending_topic and pending_topic.strip():
         # escalate escolhido pelo gerador = regra de encaminhamento do playbook.
         routed = gen.get("outcome") == Outcome.ESCALATE
+        # O tópico não passa pelo revisor: fora do eco, vai a fala do próprio cliente.
         pending = {
-            "topic": pending_topic.strip()[:120],
+            "topic": _echoed_topic(pending_topic, req) or req.message.strip()[:120],
             "reason": "routing_rule" if routed else "missing_source",
         }
     return {
