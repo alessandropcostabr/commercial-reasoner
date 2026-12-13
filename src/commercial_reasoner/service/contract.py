@@ -159,6 +159,7 @@ class ContactContext(StrictContractModel):
 class ReasonRequest(StrictContractModel):
     _retry_reason: Literal["experience", "goal", "unsupported"] | None = PrivateAttr(default=None)
     _provider_deadline: float | None = PrivateAttr(default=None)
+    _attempt: int = PrivateAttr(default=1)
 
     correlation_token: str = Field(min_length=1, max_length=36)
     message: str = Field(min_length=1, max_length=4096)

@@ -4,6 +4,7 @@ import uuid
 import pytest
 
 from commercial_reasoner.service.contract import CommitmentCategory, Outcome, ReasonRequest, Technique, Turn
+from commercial_reasoner.service.qualification import asks_goal_question
 from commercial_reasoner.service.reasoning import GeneratedTurn, ReplyReview, reason
 
 
@@ -374,6 +375,7 @@ def test_nova_pergunta_de_objetivo_repetida_conserva_progresso_sem_publicar_rasc
 @pytest.mark.parametrize("message", [
     "Tenho cães em casa e estou conhecendo a profissão.",
     "Quero trabalhar na área, qual é o preço?",
+    "Quero atuar na área, tem aula prática?",
 ])
 def test_objetivo_declarado_no_turno_resolve_qualificacao_sem_criar_marca_de_pergunta(message):
     request = _req().model_copy(update={
@@ -390,9 +392,12 @@ def test_objetivo_declarado_no_turno_resolve_qualificacao_sem_criar_marca_de_per
     assert envelope.rapport is None
 
 
-def test_pergunta_de_horario_pode_mencionar_objetivo_ja_explorado():
+@pytest.mark.parametrize("reply", [
+    "Para trabalhar na área, você prefere estudar de manhã ou à noite?",
+    "Quer saber os horários do curso para trabalhar na área?",
+])
+def test_pergunta_de_horario_pode_mencionar_objetivo_ja_explorado(reply):
     request = _req().model_copy(update={"rapport": {"goal_question_asked": True}})
-    reply = "Para trabalhar na área, você prefere estudar de manhã ou à noite?"
     generated = []
 
     def generate(current):
@@ -402,3 +407,49 @@ def test_pergunta_de_horario_pode_mencionar_objetivo_ja_explorado():
     envelope = reason(request, generate, lambda *_: ReplyReview(True, False))
     assert envelope.response_text == reply
     assert generated == [None]
+
+
+@pytest.mark.parametrize("rapport", [None, {"goal_question_asked": True}])
+@pytest.mark.parametrize("reply", [
+    "O curso é presencial. Preciso confirmar se há aulas práticas.",
+    "O curso é presencial. Quer saber o horário das aulas?",
+])
+def test_erro_de_objetivo_do_avaliador_nao_bloqueia_nem_marca_sondagem(rapport, reply):
+    request = _req().model_copy(update={
+        "message": "Quero atuar na área, tem aula prática?",
+        "rapport": rapport,
+    })
+    attempts = []
+
+    def generate(current):
+        attempts.append(current._retry_reason)
+        return GeneratedTurn(response_text=reply)
+
+    result = reason(request, generate, lambda *_: ReplyReview(supported=True, asks_goal=True))
+
+    assert attempts == [None]
+    assert result.response_text == reply
+    assert result.outcome is Outcome.CONTINUE
+    assert result.rapport == rapport
+
+
+@pytest.mark.parametrize("draft", [
+    "Você quer conhecer a profissão ou atuar na área? 🐾",
+    "O que te motivou a escolher a profissão?",
+    "Qual é a sua motivação para fazer o curso?",
+    "Por que você quer fazer o curso?",
+    "Pra que você pretende usar o curso?",
+])
+def test_objetivo_no_rascunho_conta_mesmo_sem_marcacao_do_avaliador(draft):
+    first = reason(_req(), _gen(draft), lambda *_: ReplyReview(True, False))
+    assert first.rapport["goal_question_asked"] is True
+
+
+@pytest.mark.parametrize("draft", [
+    "Qual é a sua dúvida?",
+    "Qual horário você prefere?",
+    "Por que não?",
+    "Você quer saber o preço?",
+])
+def test_pergunta_comum_nao_conta_como_objetivo(draft):
+    assert not asks_goal_question(draft)

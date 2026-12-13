@@ -367,7 +367,7 @@ def test_modo_llm_reprova_rascunho_e_entrega_somente_fallback(monkeypatch):
         is_review = time_limit is not None
         alternation.append(is_review)
         if is_review:
-            payload = json.loads(messages[-1]["content"])
+            payload = json.loads(messages[1]["content"])
             assert payload["draft"] == "Você terá atendimento individual todos os dias."
             return '{"supported": false, "asks_goal": false}'
         return '{"response_text": "Você terá atendimento individual todos os dias.", "outcome": "continue"}'

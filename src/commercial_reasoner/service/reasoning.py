@@ -10,10 +10,13 @@ que nao confere), sinaliza `outcome=escalate` -> o LATE mostra a resposta-segura
 """
 from __future__ import annotations
 
+import logging
+import re
+from time import perf_counter
 from typing import Callable, NamedTuple, Optional
 
 from ..memory import canonical_from_mapping, check_response
-from .bant import score_bant
+from .bant import _plain, score_bant
 from .commitment import classify_commitment
 from .contract import (
     CommitmentCategory,
@@ -48,10 +51,43 @@ ReviewFn = Callable[[ReasonRequest, str], ReplyReview | None]
 _ESCALATION_TEXT = "Vou encaminhar para a equipe."
 _REVIEW_TEXT = "Preciso confirmar esse detalhe com a equipe."
 
+# Herda nível e saída do serviço Uvicorn, inclusive para decisões bem-sucedidas.
+_logger = logging.getLogger("uvicorn.error.commercial_reasoner")
+
+
+def _tokens(text: str) -> list[str]:
+    return [word.rstrip("s") for word in re.findall(r"[a-z]+", _plain(text))]
+
+
+def _pending_notice(topic: str, req: ReasonRequest) -> str:
+    """Frase determinística para o ponto sem fonte (o revisor não julga incerteza).
+
+    O tópico vem do gerador sem revisão: só sai se for um trecho contínuo de uma
+    fala do cliente (artigo inicial à parte), senão vira a frase genérica.
+    """
+    topic = topic.strip().rstrip(".?!").strip()
+    words = _tokens(topic)
+    if words[:1] in (["a"], ["o"], ["um"], ["uma"]):
+        words = words[1:]
+    said = [_tokens(t.text) for t in req.history if t.role == "user"] + [_tokens(req.message)]
+    echoed = words and any(
+        spoken[i:i + len(words)] == words for spoken in said for i in range(len(spoken))
+    )
+    if len(topic) <= 60 and re.fullmatch(r"[^\W\d_]+(?: [^\W\d_]+)*", topic) and echoed:
+        return f"Sobre {topic[0].lower()}{topic[1:]}, preciso confirmar com a equipe."
+    return _REVIEW_TEXT
+
+
+def log_reason_decision(req: ReasonRequest, step: str, decision: str, started: float) -> None:
+    _logger.info(
+        "reason_decision correlation_token=%s step=%s attempt=%d duration_ms=%.1f decision=%s",
+        req.correlation_token, step, req._attempt, (perf_counter() - started) * 1000, decision,
+    )
+
 
 class GeneratedTurn(dict):
-    """Contrato do gerador: response_text (obrig.) + technique/outcome/rapport/
-    stage/commitment_category (opcionais). dict simples p/ ser trivial de mockar."""
+    """Contrato do gerador: response_text (obrig., pode ser vazio com pending_topic)
+    + technique/outcome/rapport/stage/commitment_category/pending_topic (opcionais). dict simples p/ ser trivial de mockar."""
 
 
 def _stub_generate(req: ReasonRequest) -> GeneratedTurn:
@@ -78,6 +114,8 @@ def reason(
     # O contrato atual não fornece uma ação verificada de matrícula.
     enrollment_requested = requests_enrollment(req.message)
     for attempt in range(2):
+        req._attempt = attempt + 1
+        attempt_started = perf_counter()
         if enrollment_requested:
             gen = GeneratedTurn(
                 response_text=_ESCALATION_TEXT,
@@ -87,28 +125,47 @@ def reason(
         else:
             gen = generate(req)
         response_text: str = gen["response_text"]
+        topic = gen.get("pending_topic")
+        reply = " ".join(filter(None, (response_text, topic and _pending_notice(topic, req))))
         outcome = gen.get("outcome", Outcome.CONTINUE)
-        if outcome == Outcome.ESCALATE or check_response(response_text, canonical).decision == "block":
+        if outcome == Outcome.ESCALATE:
+            break
+        gate_started = perf_counter()
+        if check_response(reply, canonical).decision == "block":
+            log_reason_decision(req, "financial_gate", "financial_gate_block", gate_started)
             outcome = Outcome.ESCALATE
             break
         if experience is not None and asks_known_experience(response_text):
             if attempt:
+                log_reason_decision(req, "attempt", "retry_exhausted", attempt_started)
                 outcome = Outcome.ESCALATE
                 break
             req._retry_reason = "experience"
             continue
         if verify is None:
+            log_reason_decision(req, "attempt", "accepted", attempt_started)
+            response_text = reply
             break
 
-        review = verify(req, response_text)
+        # Só a parte afirmativa vai ao revisor; sem ela não há o que verificar.
+        review = verify(req, response_text) if response_text else ReplyReview(True, False)
         if review is not None:
-            asks_goal = review.asks_goal or asks_goal_question(response_text)
+            # A revisão recebe a fala do cliente como contexto factual. Julgue a
+            # sondagem somente no rascunho, sem herdar a intenção dessa fala.
+            asks_goal = asks_goal_question(response_text)
             if review.supported and not (goal_addressed and asks_goal):
                 goal_asked = goal_asked or asks_goal
+                log_reason_decision(req, "attempt", "accepted", attempt_started)
+                response_text = reply
                 break
+            if review.supported:
+                log_reason_decision(req, "attempt", "goal_repetition", attempt_started)
             if not attempt:
                 req._retry_reason = "goal" if review.supported else "unsupported"
                 continue
+
+        if attempt:
+            log_reason_decision(req, "attempt", "retry_exhausted", attempt_started)
 
         # A policy do interlocutor ainda pode substituir o fallback por uma
         # cotação determinística. Sem substituição, OUTRO exige revisão.

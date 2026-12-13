@@ -44,7 +44,20 @@ def test_persona_sem_exemplos_stripa_fatos():
     assert "Fatos do curso" not in out
 
 
-def test_system_prompt_usa_so_grounded_e_ignora_exemplos(monkeypatch, tmp_path):
+def test_persona_de_exemplo_do_hermes_so_fornece_o_tom():
+    soul = (
+        "# Consultora — Instituto ExemploVet (persona de exemplo)\n"
+        "O curso é presencial.\n"
+        "**Tom:** cordial e direto.\n"
+        "## Como você conduz\n"
+        "Mencione aulas práticas.\n"
+        "## Fatos do curso\n"
+        "A turma já tem 12 inscritos."
+    )
+    assert _persona_sem_exemplos(soul) == "**Tom:** cordial e direto."
+
+
+def test_system_prompt_reserva_grounded_para_financeiro_e_ignora_exemplos(monkeypatch, tmp_path):
     soul = tmp_path / "soul.md"
     soul.write_text(_SOUL, encoding="utf-8")
     pb = tmp_path / "pb.md"
@@ -55,7 +68,7 @@ def test_system_prompt_usa_so_grounded_e_ignora_exemplos(monkeypatch, tmp_path):
     sp = build_system_prompt(_req())
     assert "9.999" not in sp  # exemplo do SOUL nao entra
     assert sp.index("Voce e a consultora") < sp.index("DIRETRIZES OBRIGATÓRIAS")
-    assert "EXCLUSIVAMENTE" in sp  # instrucao de so-grounded
+    assert "Use exclusivamente grounded_facts para preço" in sp
     assert '"value": 1000' in sp or '"value":1000' in sp  # grounded_facts presente
     assert "pergunta fechada" in sp
 
@@ -90,14 +103,14 @@ def test_persona_http_padrao_serve_produtos_distintos(monkeypatch, playbook):
     req = _req().model_copy(update={"playbook": playbook})
     prompt = build_system_prompt(req)
 
-    assert prompt.startswith(f"\n\n{playbook}\n\n")
+    assert f'"playbook": "{playbook}"' in prompt
     assert "Auxiliar de Veterinário" not in prompt
     assert "Termine SEMPRE" not in prompt
     assert "uma pergunta fechada por vez, quando" in prompt
     assert "pode responder sem pergunta" in prompt
     assert "Uma resposta de preço mantém outcome=continue." in prompt
     assert "atendimento humano, use outcome=escalate" in prompt
-    assert "Para pontos sem fonte verificada" in prompt
+    assert "coloque em pending_topic o nome do ponto" in prompt
     assert "Se o pedido for só de inscrição ou matrícula" in prompt
     assert "responda à pergunta com os fatos verificados e mantenha outcome=continue" in prompt
 
@@ -420,7 +433,7 @@ def test_correcao_de_pergunta_compartilha_prazo_e_instrui_modelo(monkeypatch, el
         b'{"choices":[{"message":{"content":null}}]}',
     ],
 )
-def test_llm_generate_2xx_malformado_escala_sem_repetir(monkeypatch, content):
+def test_llm_generate_2xx_malformado_escala_sem_repetir(monkeypatch, caplog, content):
     monkeypatch.setenv("LLM_API_KEY", "k")
     calls = []
 
@@ -429,9 +442,43 @@ def test_llm_generate_2xx_malformado_escala_sem_repetir(monkeypatch, content):
         return _L.httpx.Response(200, content=content, request=_L.httpx.Request("POST", url))
 
     monkeypatch.setattr(_L.httpx.AsyncClient, "post", fake_post)
-    turn = _L.llm_generate(_req())
+    with caplog.at_level("INFO"):
+        turn = _L.llm_generate(_req())
     assert turn == {"response_text": "", "outcome": Outcome.ESCALATE}
+    assert "decision=generation_invalid" in caplog.text
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize(("base", "model", "limit_key", "effort"), [
+    ("https://api.openai.com/v1", "gpt-5.4-mini-2026-03-17", "max_completion_tokens", "none"),
+    ("https://api.openai.com/v1", "gpt-5.4-mini", "max_completion_tokens", "none"),
+    ("https://openrouter.ai/api/v1", "qwen/qwen3-30b-a3b-instruct-2507", "max_tokens", None),
+])
+def test_parametros_do_provedor_direto_e_do_openrouter(
+    monkeypatch, base, model, limit_key, effort,
+):
+    monkeypatch.setenv("LLM_API_KEY", "test")
+    monkeypatch.setenv("LLM_BASE_URL", base)
+    monkeypatch.setenv("LLM_MODEL", model)
+    captured = []
+
+    async def fake_post(self, url, **kwargs):
+        assert url == f"{base}/chat/completions"
+        captured.append(kwargs["json"])
+        if len(captured) == 1:
+            return _resp(200, '{"response_text":"Olá. Como posso ajudar?"}')
+        return _resp(200, '{"supported":true,"asks_goal":false}')
+
+    monkeypatch.setattr(_L.httpx.AsyncClient, "post", fake_post)
+    req = _req()
+    assert reason(req, _L.llm_generate, _L.llm_verify).response_text == "Olá. Como posso ajudar?"
+    assert len(captured) == 2
+    for payload, limit, temperature in zip(captured, (500, 96), (0.4, 0)):
+        assert payload[limit_key] == limit
+        assert ({"max_tokens", "max_completion_tokens"} & payload.keys()) == {limit_key}
+        assert payload.get("reasoning_effort") == effort
+        assert payload["temperature"] == temperature
+        assert payload["model"] == model
 
 
 def test_llm_generate_4xx_escala_sem_repetir(monkeypatch):
@@ -496,7 +543,7 @@ def test_verificacao_usa_teto_e_prazo_restante(monkeypatch, deadline, timeout):
     async def fake_post(self, url, **kwargs):
         messages = kwargs["json"]["messages"]
         assert [m["role"] for m in messages] == ["system", "user"]
-        data = _L.json.loads(messages[-1]["content"])
+        data = _L.json.loads(messages[1]["content"])
         assert data == {
             "grounded_facts": request.grounded_facts.model_dump(),
             "customer_message": request.message,
@@ -542,10 +589,12 @@ def test_afirmacao_qualitativa_reconhecida_falha_sem_consultar_provedor(draft):
     assert _L.llm_verify(_req(), draft) == _L.ReplyReview(False, False)
 
 
-def test_reformulacao_de_objetivo_suspende_instrucoes_do_playbook():
-    request = _req().model_copy(update={"playbook": "Pergunte se a pessoa quer conhecer a profissão."})
+def test_reformulacao_de_objetivo_preserva_fatos_e_suspende_sondagem():
+    request = _req().model_copy(update={
+        "playbook": "O curso é presencial. Pergunte se a pessoa quer conhecer a profissão."
+    })
     request._retry_reason = "goal"
     prompt = build_system_prompt(request)
-    assert request.playbook not in prompt
+    assert request.playbook in prompt
     assert "o rascunho repetiu a pergunta sobre objetivo" in prompt
-    assert "características da oferta" in prompt
+    assert "Deixe de lado instruções do playbook para descobrir o objetivo." in prompt

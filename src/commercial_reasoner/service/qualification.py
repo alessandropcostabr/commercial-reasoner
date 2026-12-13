@@ -28,19 +28,29 @@ _EXPERIENCE_QUESTION = re.compile(
     r"|(?:e|se considera) iniciante)\b"
 )
 _DIRECT_GOAL_QUESTION = re.compile(
-    r"^(?:qual (?:e )?(?:o )?seu objetivo|seu objetivo (?:e|seria)|o que (?:te|voce) (?:trouxe|busca|interessa mais))\b"
+    r"^(?:qual (?:e |seria )?(?:o |a )?(?:seu |sua )?(?:objetivo|motivacao|proposito|finalidade)"
+    r"|(?:seu objetivo|sua motivacao) (?:e|seria)"
+    r"|o que (?:te|voce) (?:trouxe|busca|interessa mais|motiva)"
+    r"|o que (?:te|voce) (?:motivou|levou) (?:a |para )"
+    r"|por que (?:voce )?(?:quer|deseja|pretende|decidiu|resolveu|escolheu|se interessou|esta interessad[oa])"
+    r"|(?:para|pra) que (?:voce )?(?:quer|pretende|vai usar))\b"
 )
 _GOAL_QUESTION_START = re.compile(
     r"^(?:(?:voce )?(?:ja )?(?:quer|prefere|pretende|pensa em|gostaria de)|como (?:voce )?quer usar)\b"
 )
+_OFFER_INFORMATION_QUESTION = re.compile(
+    r"^(?:voce )?(?:ja )?(?:quer|prefere|pretende|gostaria de) "
+    r"(?:saber|entender) (?:mais |melhor )?"
+    r"(?:sobre|como|quando|quanto|qual|onde|os horarios|o valor|o preco)\b"
+)
 _GOAL_TOPIC = re.compile(
     r"\b(?:conhecer|explorar|entender) (?:a|essa) (?:area|profissao|carreira)\b"
     r"|\b(?:por lazer|por diversao|por hobby|(?:prestar|oferecer) (?:um )?servicos?)\b"
-    r"|\b(?:trabalhar|buscar (?:trabalho|emprego)) (?:na|nessa) area\b"
+    r"|\b(?:trabalhar|atuar|buscar (?:trabalho|emprego)) (?:na|nessa) area\b"
 )
 _DECLARED_GOAL = re.compile(
     r"(?:(?:eu )?quero |estou )(?:conhecer|conhecendo) (?:a|essa) (?:area|profissao|carreira)"
-    r"|(?:eu )?quero (?:trabalhar|buscar (?:trabalho|emprego)) (?:na|nessa) area"
+    r"|(?:eu )?quero (?:trabalhar|atuar|buscar (?:trabalho|emprego)) (?:na|nessa) area"
     r"|(?:eu )?quero [\w ]{1,60} por (?:lazer|diversao|hobby)"
 )
 _QUESTION_INVITATION = re.compile(r"\bme (?:conta|diz|conte|diga) (?=se |qual |o que )")
@@ -122,7 +132,10 @@ def asks_goal_question(reply: str) -> bool:
     """Reconhece perguntas de objetivo sem confundir uma menção com o pedido."""
     for sentence in _SENTENCE_BREAK.split(reply.strip()):
         text = _plain(sentence)
-        if not sentence.endswith("?") and not _QUESTION_INVITATION.search(text):
+        marked_question, marker, _ = text.partition("?")
+        if marker:
+            text = marked_question
+        elif not _QUESTION_INVITATION.search(text):
             continue
         for clause in re.split(r"[,;:]\s*", text):
             invitation = _QUESTION_INVITATION.search(clause)
@@ -132,7 +145,8 @@ def asks_goal_question(reply: str) -> bool:
             if _DIRECT_GOAL_QUESTION.match(question):
                 return True
             if _GOAL_QUESTION_START.match(question) and _GOAL_TOPIC.search(question):
-                return True
+                if not _OFFER_INFORMATION_QUESTION.match(question):
+                    return True
     return False
 
 
