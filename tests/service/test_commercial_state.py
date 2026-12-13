@@ -1,0 +1,191 @@
+"""Estado comercial (SPEC conjunta LATE+engine, 13/12/2026): contrato, fatos e pendência."""
+import json
+from uuid import uuid4
+
+import pytest
+from pydantic import ValidationError
+
+from commercial_reasoner.service import llm
+from commercial_reasoner.service.contract import Outcome, ReasonRequest, serialize
+from commercial_reasoner.service.reasoning import GeneratedTurn, ReplyReview, reason
+
+PREFERENCE = "Prefiro aula à noite, porque trabalho durante o dia."
+OLD_KEYS = [
+    "event_id", "timestamp", "correlation_token", "response_text", "technique",
+    "rapport", "stage", "bant", "commitment_category", "outcome",
+]
+
+
+def _fact(kind, value, quote, where="current_conversation", source="customer"):
+    return {"kind": kind, "value": value, "source": source,
+            "evidence": {"where": where, "quote": quote, "on": "2026-12-01"}}
+
+
+def _request(message="qual turma é melhor pra mim?", state=None, **kwargs):
+    return ReasonRequest(
+        correlation_token=str(uuid4()),
+        message=message,
+        stage="qualificacao",
+        playbook="Instituto ExemploVet. Turmas: quarta 19h e sábado 9h.",
+        commercial_state=state,
+        **kwargs,
+    )
+
+
+def _state(*facts):
+    return {"interest": {"course": "Auxiliar Veterinário"}, "facts": list(facts)}
+
+
+def _gen(text="A turma de quarta, às 19h, combina com você.", **extra):
+    return lambda _req: GeneratedTurn(response_text=text, **extra)
+
+
+def _ok(_req, _draft):
+    return ReplyReview(True, False)
+
+
+def _keys(env):
+    return list(json.loads(serialize(env)))
+
+
+def test_sem_estado_o_envelope_e_o_contrato_anterior():
+    for state in (None,):
+        env = reason(_request(state=state), _gen(), _ok)
+        assert _keys(env) == OLD_KEYS
+    # Extrator nem é chamado sem estado.
+    env = reason(_request(), _gen(), _ok, lambda _req: pytest.fail("extraiu sem estado"))
+    assert _keys(env) == OLD_KEYS
+
+
+def test_estado_vazio_liga_os_campos_novos():
+    env = reason(_request(state=_state()), _gen(), _ok)
+    assert _keys(env) == OLD_KEYS + ["state_update", "pending"]
+    assert json.loads(serialize(env))["state_update"] == {"set": [], "clear": []}
+    assert json.loads(serialize(env))["pending"] is None
+
+
+def test_estado_acima_de_4_kib_e_recusado():
+    facts = [_fact("constraint", "x" * 160, "y" * 300) for _ in range(20)]
+    with pytest.raises(ValidationError):
+        _request(state=_state(*facts))
+
+
+def test_quote_so_vale_como_trecho_exato_de_fala_do_cliente():
+    other = {"crm": {"status": "unavailable", "opportunities": []}, "other_conversations": [{
+        "channel": "WABA", "sector": None, "last_activity_on": "2026-11-20",
+        "turns": [{"role": "user", "text": PREFERENCE}, {"role": "bot", "text": "Temos turma à noite."}],
+    }]}
+    proposed = [
+        {"kind": "schedule_preference", "value": "noite", "source": "customer", "quote": "Prefiro aula à noite"},
+        {"kind": "goal", "value": "x", "source": "customer", "quote": "Temos turma à noite."},  # fala do bot
+        {"kind": "goal", "value": "x", "source": "customer", "quote": "prefiro aula a noite"},  # não exato
+        {"kind": "pending_question", "value": "x", "source": "customer", "quote": "qual turma"},  # só o LATE grava
+        {"kind": "inventado", "value": "x", "source": "customer", "quote": "qual turma"},
+        "lixo",
+    ]
+    env = reason(_request(state=_state(), contact_context=other), _gen(), _ok, lambda _req: proposed)
+    facts = json.loads(serialize(env))["state_update"]["set"]
+    assert facts == [_fact("schedule_preference", "noite", "Prefiro aula à noite", where="other_conversation")
+                     | {"evidence": {"where": "other_conversation", "quote": "Prefiro aula à noite", "on": "2026-11-20"}}]
+
+
+def test_correcao_substitui_e_vai_na_nota_antes_da_mensagem(monkeypatch):
+    old = _fact("schedule_preference", "prefere noite", "noite")
+    seen = {}
+
+    def generate(req):
+        seen["messages"] = llm.build_messages(req)
+        return GeneratedTurn(response_text="A turma de sábado, às 9h, é a compatível.")
+
+    message = "agora só consigo aos sábados"
+    proposed = [{"kind": "schedule_preference", "value": "só aos sábados", "source": "customer", "quote": message}]
+    env = reason(_request(message=message, state=_state(old)), generate, _ok, lambda _req: proposed)
+
+    note, last = seen["messages"][-2:]
+    assert last == {"role": "user", "content": message}
+    assert note["role"] == "system" and "só aos sábados" in note["content"]
+    assert "prefere noite" not in note["content"]
+    assert [f["value"] for f in json.loads(serialize(env))["state_update"]["set"]] == ["só aos sábados"]
+
+
+def test_fato_repetido_nao_volta_no_set():
+    current = _fact("goal", "trabalhar em clínica", "clínica")
+    proposed = [{"kind": "goal", "value": "Trabalhar em clínica", "source": "customer", "quote": "qual turma"}]
+    env = reason(_request(state=_state(current)), _gen(), _ok, lambda _req: proposed)
+    assert json.loads(serialize(env))["state_update"]["set"] == []
+
+
+def test_revisor_recebe_declaracoes_do_cliente_sem_pendencia(monkeypatch):
+    calls = []
+
+    async def provider(request, messages, **kwargs):
+        calls.append(messages)
+        return json.dumps({"supported": True, "asks_goal": False})
+
+    monkeypatch.setattr(llm, "_provider_request", provider)
+    req = _request(state=_state(
+        _fact("schedule_preference", "prefere noite", "noite"),
+        _fact("pending_question", "conteúdo do curso: encaminhada à equipe", "o que vou aprender?"),
+    ))
+    req._state_facts = req.commercial_state.facts
+    llm.llm_verify(req, "Como você prefere a noite, a turma de quarta combina.")
+    data = json.loads(calls[0][1]["content"])
+    assert data["customer_declarations"] == [
+        {"kind": "schedule_preference", "value": "prefere noite", "quote": "noite"},
+    ]
+    assert "nunca preço" in calls[0][0]["content"]
+
+
+@pytest.mark.parametrize(("generated", "outcome", "pending"), [
+    # Parte útil + ponto sem fonte: segue a parte útil, sem frase neutra.
+    ({"response_text": "As aulas são presenciais.", "pending_topic": "conteúdo do curso"},
+     "continue", {"topic": "conteúdo do curso", "reason": "missing_source"}),
+    # Sem parte útil: encaminha.
+    ({"response_text": "", "pending_topic": "conteúdo do curso"},
+     "escalate", {"topic": "conteúdo do curso", "reason": "missing_source"}),
+    # Regra de encaminhamento do playbook.
+    ({"response_text": "", "outcome": Outcome.ESCALATE, "pending_topic": "vagas"},
+     "escalate", {"topic": "vagas", "reason": "routing_rule"}),
+    # Escalate sem ponto nomeado não é pendência.
+    ({"response_text": "", "outcome": Outcome.ESCALATE}, "escalate", None),
+])
+def test_pendencia_com_estado(generated, outcome, pending):
+    env = reason(_request(message="o que vou aprender?", state=_state()),
+                 lambda _req: GeneratedTurn(**generated), _ok)
+    body = json.loads(serialize(env))
+    assert body["outcome"] == outcome
+    assert body["pending"] == pending
+    assert "Preciso confirmar" not in body["response_text"]
+    if outcome == "continue":
+        assert body["response_text"] == "As aulas são presenciais."
+
+
+def test_revisor_esgotado_com_estado_encaminha_sem_pendencia():
+    env = reason(_request(state=_state()), _gen(), lambda _req, _draft: ReplyReview(False, False))
+    body = json.loads(serialize(env))
+    assert (body["outcome"], body["pending"]) == ("escalate", None)
+    assert "Preciso confirmar" not in body["response_text"]
+
+
+def test_revisor_esgotado_sem_estado_fica_como_hoje():
+    env = reason(_request(), _gen(), lambda _req, _draft: ReplyReview(False, False))
+    assert env.response_text == "Preciso confirmar esse detalhe com a equipe."
+    assert env.outcome == Outcome.CONTINUE
+
+
+def test_matricula_com_estado_nao_vira_pendencia():
+    env = reason(_request(message="quero fazer a matrícula", state=_state()),
+                 _gen(pending_topic="matrícula"), _ok)
+    body = json.loads(serialize(env))
+    assert (body["outcome"], body["pending"]) == ("escalate", None)
+
+
+def test_nota_aceita_todos_os_kinds():
+    req = _request(state=_state(*(
+        _fact(kind, f"valor {kind}", "qual turma")
+        for kind in ("goal", "experience", "schedule_preference", "constraint",
+                     "class_choice", "objection", "pending_question")
+    )))
+    req._state_facts = req.commercial_state.facts
+    note = llm.build_messages(req)[-2]["content"]
+    assert "já encaminhado à equipe" in note and "valor objection" in note

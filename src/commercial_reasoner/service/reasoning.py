@@ -11,14 +11,20 @@ que nao confere), sinaliza `outcome=escalate` -> o LATE mostra a resposta-segura
 from __future__ import annotations
 
 import logging
+import os
 import re
+from datetime import date
 from time import perf_counter
 from typing import Callable, NamedTuple, Optional
 
 from ..memory import canonical_from_mapping, check_response
 from .bant import _plain, score_bant
 from .commitment import classify_commitment
+from pydantic import ValidationError
+
 from .contract import (
+    SINGLE_VALUE_KINDS,
+    CommercialFact,
     CommitmentCategory,
     Outcome,
     ReasonRequest,
@@ -47,6 +53,8 @@ class ReplyReview(NamedTuple):
 
 
 ReviewFn = Callable[[ReasonRequest, str], ReplyReview | None]
+# Propõe declarações do cliente: dicts com kind, value, source e quote.
+ExtractFn = Callable[[ReasonRequest], list[dict]]
 
 _ESCALATION_TEXT = "Vou encaminhar para a equipe."
 _REVIEW_TEXT = "Preciso confirmar esse detalhe com a equipe."
@@ -79,10 +87,65 @@ def _pending_notice(topic: str, req: ReasonRequest) -> str:
     return _REVIEW_TEXT
 
 
+def _flat(text: str) -> str:
+    return " ".join(_plain(text).split())
+
+
+_ENGINE_SHA = os.environ.get("CR_ENGINE_SHA", "unknown")
+
+
+def _verified_facts(req: ReasonRequest, proposed: list[dict]) -> list[CommercialFact]:
+    """Só aceita fato cuja citação é trecho exato de uma fala do cliente.
+
+    Mesma regra da segunda barreira do LATE: quote.strip() é substring exata
+    (sem normalizar caixa nem acento) do texto de um turno do cliente.
+    """
+    current = [req.message, *(t.text for t in req.history if t.role == "user")]
+    other = [
+        (conversation.last_activity_on, turn.text)
+        for conversation in (req.contact_context.other_conversations if req.contact_context else [])
+        for turn in conversation.turns if turn.role == "user"
+    ]
+    facts = []
+    for item in proposed:
+        quote = item.get("quote") if isinstance(item, dict) else None
+        if not isinstance(quote, str) or not quote.strip() or item.get("kind") == "pending_question":
+            continue
+        needle = quote.strip()
+        if any(needle in text for text in current):
+            evidence = {"where": "current_conversation", "on": date.today().isoformat()}
+        else:
+            on = next((day for day, text in other if needle in text), None)
+            if on is None:
+                continue
+            evidence = {"where": "other_conversation", "on": on}
+        try:
+            facts.append(CommercialFact.model_validate({
+                "kind": item.get("kind"), "value": item.get("value"), "source": item.get("source"),
+                "evidence": {**evidence, "quote": needle},
+            }))
+        except ValidationError:
+            continue
+    return facts
+
+
+def _merge_facts(current: list[CommercialFact], new: list[CommercialFact]):
+    """Fato omitido fica; tipo de valor único é substituído; os demais acumulam."""
+    facts, changed = list(current), []
+    for fact in new:
+        if any(old.kind == fact.kind and _flat(old.value) == _flat(fact.value) for old in facts):
+            continue
+        if fact.kind in SINGLE_VALUE_KINDS:
+            facts = [old for old in facts if old.kind != fact.kind]
+        facts.append(fact)
+        changed.append(fact)
+    return facts[-20:], changed
+
+
 def log_reason_decision(req: ReasonRequest, step: str, decision: str, started: float) -> None:
     _logger.info(
-        "reason_decision correlation_token=%s step=%s attempt=%d duration_ms=%.1f decision=%s",
-        req.correlation_token, step, req._attempt, (perf_counter() - started) * 1000, decision,
+        "reason_decision correlation_token=%s engine_sha=%s step=%s attempt=%d duration_ms=%.1f decision=%s",
+        req.correlation_token, _ENGINE_SHA, step, req._attempt, (perf_counter() - started) * 1000, decision,
     )
 
 
@@ -103,6 +166,7 @@ def reason(
     req: ReasonRequest,
     generate: GenerateFn = _stub_generate,
     verify: ReviewFn | None = None,
+    extract: ExtractFn | None = None,
 ) -> ResponseEnvelope:
     # O que o cliente declarou em outra conversa conta como já respondido.
     earlier = [
@@ -121,10 +185,22 @@ def reason(
     req = req.model_copy(update={
         "rapport": with_qualification(req.rapport, experience, goal_asked),
     })
+    changed: list[CommercialFact] = []
+    if req.commercial_state is not None:
+        started = perf_counter()
+        proposed = extract(req) if extract else []
+        verified = _verified_facts(req, proposed)
+        req._state_facts, changed = _merge_facts(req.commercial_state.facts, verified)
+        changed = changed[-10:]
+        kinds = ",".join(sorted({fact.kind for fact in changed})) or "-"
+        log_reason_decision(
+            req, "state", f"state_set={kinds} state_discarded={len(proposed) - len(verified)}", started,
+        )
 
     canonical = canonical_from_mapping(req.grounded_facts.model_dump())
     # O contrato atual não fornece uma ação verificada de matrícula.
     enrollment_requested = requests_enrollment(req.message)
+    pending_topic = None
     for attempt in range(2):
         req._attempt = attempt + 1
         attempt_started = perf_counter()
@@ -138,9 +214,16 @@ def reason(
             gen = generate(req)
         response_text: str = gen["response_text"]
         topic = gen.get("pending_topic")
-        reply = " ".join(filter(None, (response_text, topic and _pending_notice(topic, req))))
         outcome = gen.get("outcome", Outcome.CONTINUE)
+        if req.commercial_state is not None:
+            # Com estado, quem age na pendência é o LATE: nenhuma frase neutra ao cliente.
+            reply = response_text
+            if topic and not response_text.strip():
+                outcome = Outcome.ESCALATE
+        else:
+            reply = " ".join(filter(None, (response_text, topic and _pending_notice(topic, req))))
         if outcome == Outcome.ESCALATE:
+            pending_topic = topic if not enrollment_requested else None
             break
         gate_started = perf_counter()
         if check_response(reply, canonical).decision == "block":
@@ -156,7 +239,7 @@ def reason(
             continue
         if verify is None:
             log_reason_decision(req, "attempt", "accepted", attempt_started)
-            response_text = reply
+            response_text, pending_topic = reply, topic
             break
 
         # Só a parte afirmativa vai ao revisor; sem ela não há o que verificar.
@@ -168,7 +251,7 @@ def reason(
             if review.supported and not (goal_addressed and asks_goal):
                 goal_asked = goal_asked or asks_goal
                 log_reason_decision(req, "attempt", "accepted", attempt_started)
-                response_text = reply
+                response_text, pending_topic = reply, topic
                 break
             if review.supported:
                 log_reason_decision(req, "attempt", "goal_repetition", attempt_started)
@@ -178,6 +261,12 @@ def reason(
 
         if attempt:
             log_reason_decision(req, "attempt", "retry_exhausted", attempt_started)
+
+        if req.commercial_state is not None:
+            # D5: com estado, sem frase neutra; o LATE encaminha sem pendência.
+            outcome = Outcome.ESCALATE
+            gen = GeneratedTurn(response_text="", outcome=outcome, commitment_category=None)
+            break
 
         # A policy do interlocutor ainda pode substituir o fallback por uma
         # cotação determinística. Sem substituição, OUTRO exige revisão.
@@ -222,4 +311,22 @@ def reason(
         rapport=rapport,
         stage=gen.get("stage"),
         bant=bant,
+        **(_state_fields(req, changed, outcome, gen, pending_topic) if req.commercial_state is not None else {}),
     )
+
+
+def _state_fields(req, changed, outcome, gen, pending_topic) -> dict:
+    # Só o ponto que o gerador nomeou vira pendência; escalate técnico
+    # (matrícula, gate, provedor, revisor) segue com pending null.
+    pending = None
+    if pending_topic and pending_topic.strip():
+        # escalate escolhido pelo gerador = regra de encaminhamento do playbook.
+        routed = gen.get("outcome") == Outcome.ESCALATE
+        pending = {
+            "topic": pending_topic.strip()[:120],
+            "reason": "routing_rule" if routed else "missing_source",
+        }
+    return {
+        "state_update": {"set": [fact.model_dump(mode="json") for fact in changed], "clear": []},
+        "pending": pending,
+    }

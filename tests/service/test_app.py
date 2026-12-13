@@ -186,7 +186,7 @@ def test_playbook_assinado_chega_ao_prompt_sem_arquivo_global(monkeypatch, tmp_p
     client, _ = _client(monkeypatch)
     captured = {}
 
-    def fake_reason(req, _generate, _verify):
+    def fake_reason(req, _generate, _verify, _extract=None):
         captured["prompt"] = build_system_prompt(req)
         return build_envelope(req, response_text="Olá.", technique=Technique.VOSS, outcome=Outcome.CONTINUE)
 
@@ -342,7 +342,7 @@ def test_webhook_preserva_somente_texto_despachavel(monkeypatch, generated, outc
         captured.append((raw, signature))
 
     monkeypatch.setattr(appmod, "_deliver", capture)
-    monkeypatch.setattr(appmod, "_providers", lambda: (lambda _req: generated, None))
+    monkeypatch.setattr(appmod, "_providers", lambda: (lambda _req: generated, None, None))
     response = _post(client, _payload())
     assert response.status_code == 202
     [(raw, signature)] = captured

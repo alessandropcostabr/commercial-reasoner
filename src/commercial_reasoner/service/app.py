@@ -34,16 +34,16 @@ BODY_TIMEOUT_SECONDS = 5
 CALLBACK_TIMEOUT_SECONDS = 10
 
 
-def _providers() -> tuple[reasoning.GenerateFn, reasoning.ReviewFn | None]:
+def _providers() -> tuple[reasoning.GenerateFn, reasoning.ReviewFn | None, reasoning.ExtractFn | None]:
     """Seleciona o provedor antes de aceitar trabalho em background."""
     mode = os.environ.get("COMMERCIAL_REASONER_LLM", "stub")
     if mode == "llm":
-        from .llm import llm_generate, llm_settings, llm_verify
+        from .llm import llm_extract, llm_generate, llm_settings, llm_verify
 
         llm_settings()
-        return llm_generate, llm_verify
+        return llm_generate, llm_verify, llm_extract
     if mode == "stub":
-        return reasoning._stub_generate, None
+        return reasoning._stub_generate, None, None
     raise RuntimeError("COMMERCIAL_REASONER_LLM invalido")
 
 
@@ -110,9 +110,10 @@ async def _process(
     secret: str,
     generate: reasoning.GenerateFn,
     verify: reasoning.ReviewFn | None,
+    extract: reasoning.ExtractFn | None = None,
 ) -> None:
     # reasoning.reason e sync (chamada HTTP ao LLM) -> threadpool, sem travar o loop.
-    envelope = await asyncio.to_thread(reasoning.reason, req, generate, verify)
+    envelope = await asyncio.to_thread(reasoning.reason, req, generate, verify, extract)
     raw = serialize(envelope)
     sig = sign(raw, secret)
     await _deliver(raw, sig)
@@ -136,13 +137,13 @@ async def reason(request: Request, background: BackgroundTasks):
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="payload invalido") from None
     secret = _secret()  # fail-closed cedo, antes de aceitar
     try:
-        generate, verify = _providers()
+        generate, verify, extract = _providers()
     except RuntimeError:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="provedor indisponivel") from None
     if req.playbook is None:
         # LEGACY_COMPAT_ALLOWED card=#2790 remove_by=2026-12-31: cada linha e uma chamada contavel.
         logger.warning("legacy_playbook_absent count=1")
-    background.add_task(_process, req, secret, generate, verify)
+    background.add_task(_process, req, secret, generate, verify, extract)
     return {
         "accepted": True,
         "correlation_token": req.correlation_token,
