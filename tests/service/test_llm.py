@@ -110,7 +110,7 @@ def test_persona_http_padrao_serve_produtos_distintos(monkeypatch, playbook):
     assert "pode responder sem pergunta" in prompt
     assert "Uma resposta de preço mantém outcome=continue." in prompt
     assert "atendimento humano, use outcome=escalate" in prompt
-    assert "Para pontos sem fonte verificada" in prompt
+    assert "coloque em pending_topic o nome do ponto" in prompt
     assert "Se o pedido for só de inscrição ou matrícula" in prompt
     assert "responda à pergunta com os fatos verificados e mantenha outcome=continue" in prompt
 

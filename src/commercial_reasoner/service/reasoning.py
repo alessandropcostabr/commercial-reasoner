@@ -11,11 +11,12 @@ que nao confere), sinaliza `outcome=escalate` -> o LATE mostra a resposta-segura
 from __future__ import annotations
 
 import logging
+import re
 from time import perf_counter
 from typing import Callable, NamedTuple, Optional
 
 from ..memory import canonical_from_mapping, check_response
-from .bant import score_bant
+from .bant import _plain, score_bant
 from .commitment import classify_commitment
 from .contract import (
     CommitmentCategory,
@@ -54,6 +55,24 @@ _REVIEW_TEXT = "Preciso confirmar esse detalhe com a equipe."
 _logger = logging.getLogger("uvicorn.error.commercial_reasoner")
 
 
+def _words(text: str) -> set[str]:
+    return {word.rstrip("s") for word in re.findall(r"[a-z]+", _plain(text)) if len(word) > 3}
+
+
+def _pending_notice(topic: str, req: ReasonRequest) -> str:
+    """Frase determinística para o ponto sem fonte (o revisor não julga incerteza).
+
+    O tópico vem do gerador sem revisão: só sai se repetir palavras do cliente,
+    senão vira a frase genérica, que não descreve a oferta.
+    """
+    topic = topic.strip().rstrip(".?!").strip()
+    words = _words(topic)
+    said = _words(" ".join([*(t.text for t in req.history if t.role == "user"), req.message]))
+    if len(topic) <= 60 and re.fullmatch(r"[^\W\d_]+(?: [^\W\d_]+)*", topic) and words and words <= said:
+        return f"Sobre {topic[0].lower()}{topic[1:]}, preciso confirmar com a equipe."
+    return _REVIEW_TEXT
+
+
 def log_reason_decision(req: ReasonRequest, step: str, decision: str, started: float) -> None:
     _logger.info(
         "reason_decision correlation_token=%s step=%s attempt=%d duration_ms=%.1f decision=%s",
@@ -62,8 +81,8 @@ def log_reason_decision(req: ReasonRequest, step: str, decision: str, started: f
 
 
 class GeneratedTurn(dict):
-    """Contrato do gerador: response_text (obrig.) + technique/outcome/rapport/
-    stage/commitment_category (opcionais). dict simples p/ ser trivial de mockar."""
+    """Contrato do gerador: response_text (obrig., pode ser vazio com pending_topic)
+    + technique/outcome/rapport/stage/commitment_category/pending_topic (opcionais). dict simples p/ ser trivial de mockar."""
 
 
 def _stub_generate(req: ReasonRequest) -> GeneratedTurn:
@@ -101,11 +120,13 @@ def reason(
         else:
             gen = generate(req)
         response_text: str = gen["response_text"]
+        topic = gen.get("pending_topic")
+        reply = " ".join(filter(None, (response_text, topic and _pending_notice(topic, req))))
         outcome = gen.get("outcome", Outcome.CONTINUE)
         if outcome == Outcome.ESCALATE:
             break
         gate_started = perf_counter()
-        if check_response(response_text, canonical).decision == "block":
+        if check_response(reply, canonical).decision == "block":
             log_reason_decision(req, "financial_gate", "financial_gate_block", gate_started)
             outcome = Outcome.ESCALATE
             break
@@ -118,9 +139,11 @@ def reason(
             continue
         if verify is None:
             log_reason_decision(req, "attempt", "accepted", attempt_started)
+            response_text = reply
             break
 
-        review = verify(req, response_text)
+        # Só a parte afirmativa vai ao revisor; sem ela não há o que verificar.
+        review = verify(req, response_text) if response_text else ReplyReview(True, False)
         if review is not None:
             # A revisão recebe a fala do cliente como contexto factual. Julgue a
             # sondagem somente no rascunho, sem herdar a intenção dessa fala.
@@ -128,6 +151,7 @@ def reason(
             if review.supported and not (goal_addressed and asks_goal):
                 goal_asked = goal_asked or asks_goal
                 log_reason_decision(req, "attempt", "accepted", attempt_started)
+                response_text = reply
                 break
             if review.supported:
                 log_reason_decision(req, "attempt", "goal_repetition", attempt_started)

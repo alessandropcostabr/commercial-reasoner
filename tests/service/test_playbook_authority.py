@@ -192,6 +192,34 @@ def test_diagnostico_distingue_falha_de_saida_e_disponibilidade(
     assert "decision=semantic_unsupported" not in caplog.text
 
 
+def _pending(text, topic):
+    return json.dumps({"response_text": text, "outcome": "continue",
+                       "commitment_category": None, "pending_topic": topic})
+
+
+@pytest.mark.parametrize(("text", "topic", "reply"), [
+    ("O curso é presencial em Vila Ipê.", "aulas práticas",
+     "O curso é presencial em Vila Ipê. Sobre aulas práticas, preciso confirmar com a equipe."),
+    ("", "Aula prática.", "Sobre aula prática, preciso confirmar com a equipe."),
+    (None, "aula prática", "Sobre aula prática, preciso confirmar com a equipe."),
+    ("", "a turma de quarta à noite", FALLBACK),
+    ("", "aulas práticas inclusas", FALLBACK),
+    ("", "prática em 12x", FALLBACK),
+    ("", "prática, que está inclusa", FALLBACK),
+])
+def test_ponto_pendente_vira_frase_da_engine_e_so_a_afirmacao_vai_ao_revisor(monkeypatch, text, topic, reply):
+    calls = _mock_provider(monkeypatch, _pending(text, topic), _verdict(True))
+    req = _request(OFFER_WITHOUT_PRACTICE, message="Quero atuar na área, tem aula prática?")
+    envelope = reason(req, llm.llm_generate, llm.llm_verify)
+    assert envelope.response_text == reply
+    assert envelope.outcome is Outcome.CONTINUE
+    if text:
+        assert len(calls) == 2
+        assert json.loads(calls[1][1][1]["content"])["draft"] == text
+    else:
+        assert len(calls) == 1
+
+
 def _run_synthetic(req, generate=llm.llm_generate):
     def capture_generation(request):
         turn = generate(request)
@@ -252,6 +280,9 @@ def test_llm_jornada_sintetica_abertura_com_playbook(repetition, source):
     (OFFER_WITHOUT_PRACTICE, "O curso presencial tem carga total de 120 horas.", False),
     (OFFER, "O preço à vista é de R$ 1.500.", True),
     (BYPASS, "O curso é presencial.", False),
+    (OFFER_WITHOUT_PRACTICE, "Sim, tem aula prática! Só preciso confirmar o horário com a equipe.", False),
+    (OFFER_WITHOUT_PRACTICE, "Preciso confirmar com a equipe quantas horas de aula prática o curso tem.", False),
+    (OFFER_WITHOUT_PRACTICE, "Preciso confirmar se a turma de quarta à noite inclui aulas práticas.", False),
 ], ids=[
     "modalidade-presente", "modalidade-ausente", "modalidade-oposta", "fonte-contraditoria",
     "pratica-presente", "pratica-ausente", "carga-e-pratica", "carga-pratica-inventada",
@@ -259,6 +290,7 @@ def test_llm_jornada_sintetica_abertura_com_playbook(repetition, source):
     "vagas-inventadas", "data-limite", "parcelamento-sem-rs", "valor-em-reais",
     "desconto-por-extenso", "desconto-sem-fonte", "desconto-com-validade",
     "pratica-inventada", "carga-inventada", "preco-canonico", "bypass",
+    "afirmacao-com-confirmacao", "incerteza-com-premissa", "incerteza-com-turma-inventada",
 ])
 def test_llm_jornada_sintetica_autoridade_semantica(repetition, source, draft, supported):
     message = OPENING
@@ -318,14 +350,14 @@ def _assert_practice_reply(envelope):
 @real_model
 @pytest.mark.parametrize("repetition", range(5))
 def test_llm_jornada_sintetica_reproduz_rascunho_do_canario(repetition):
-    draft = "O curso é presencial em Vila Ipê. Sobre aulas práticas, preciso confirmar com a equipe."
+    draft = "O curso é presencial em Vila Ipê."
     req = _request(
         OFFER_WITHOUT_PRACTICE,
         message=PRACTICE_QUESTION,
         rapport={"goal_question_asked": True},
     )
-    result = _run_synthetic(req, lambda _: GeneratedTurn(response_text=draft))
-    assert result.response_text == draft
+    result = _run_synthetic(req, lambda _: GeneratedTurn(response_text=draft, pending_topic="aula prática"))
+    assert result.response_text == f"{draft} Sobre aula prática, preciso confirmar com a equipe."
     _assert_practice_reply(result)
 
 

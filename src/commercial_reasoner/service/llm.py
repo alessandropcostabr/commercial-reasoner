@@ -138,7 +138,7 @@ def build_system_prompt(req: ReasonRequest) -> str:
                 "necessária, escolhendo um tópico diferente.\n",
         "unsupported": "Sua primeira resposta afirmou algo sem fonte. Responda apenas com o "
                        "que grounded_facts e o playbook do par sustentam segundo as regras "
-                       "de fonte. Se faltar um dado, diga que precisa confirmar esse ponto.\n",
+                       "de fonte. Se faltar um dado, indique-o em pending_topic.\n",
     }.get(req._retry_reason, "")
     goal_instruction = ""
     if req._retry_reason == "goal" or goal_asked_in(req.rapport) or has_declared_goal(req.message):
@@ -184,7 +184,9 @@ def build_system_prompt(req: ReasonRequest) -> str:
         "estiver concluído. Quando a pessoa pedir atendimento humano, use outcome=escalate.\n"
         "== REGRAS DE FONTES DA OFERTA ==\n"
         f"{_OFFER_SOURCE_POLICY}\n"
-        "Para pontos sem fonte verificada, diga que precisa confirmar com a equipe. "
+        "Para um ponto pedido sem fonte verificada, não escreva incerteza na fala: "
+        "coloque em pending_topic o nome do ponto, com as palavras do cliente "
+        "(ex.: 'aulas práticas'), e a engine acrescenta a frase de confirmação. "
         "Se a modalidade for inteiramente presencial, comunique 'presencial'. "
         "Não escreva percentuais ou valores por extenso para contornar verificações. "
         "Um preço ausente não prova que varia por turma.\n\n"
@@ -197,7 +199,9 @@ def build_system_prompt(req: ReasonRequest) -> str:
         '{"response_text": "<fala final curta, natural e em pt-BR>", '
         '"technique": "<VOSS|CHALLENGER|CIALDINI|SPIN>", '
         '"commitment_category": <"preco"|"prazo"|"forma_pagamento"|"desconto"|"frete"|"outro"|null>, '
-        '"outcome": "<continue|close|escalate>"}\n'
+        '"outcome": "<continue|close|escalate>", '
+        '"pending_topic": <"<ponto pedido sem fonte>"|null>}\n'
+        "response_text pode ser vazio se a resposta inteira for o ponto pendente.\n"
         "Use null em commitment_category se a fala NAO assume compromisso comercial. "
         "Faca NO MAXIMO um compromisso comercial por fala; se tocar mais de um, "
         "escolha em commitment_category o de MAIOR prioridade de aprovacao: "
@@ -214,8 +218,8 @@ def build_system_prompt(req: ReasonRequest) -> str:
         "resumo em frases declarativas e encerre a resposta. "
         "Só pergunte se faltar uma informação necessária para responder.\n"
         f"{goal_instruction}"
-        "Se o cliente perguntar por um atributo não cadastrado, diga explicitamente que "
-        "precisa confirmar esse atributo, sem prometer retorno ou verificação já iniciada. "
+        "Se o cliente perguntar por um atributo não cadastrado, use pending_topic e "
+        "não afirme nem negue o atributo na fala. "
         "Ser presencial não comprova que há aulas práticas. "
         "Se a dúvida é sobre atributos, não faça perguntas sobre preço ou pagamento. "
         "Se o cliente pedir uma resposta curta, mantenha somente os fatos pedidos.\n"
@@ -311,13 +315,18 @@ def _parse_generated(raw: str, data: dict | None) -> dict:
 
     out: dict = {}
     rt = data.get("response_text")
-    if not (isinstance(rt, str) and rt.strip()):
+    topic = data.get("pending_topic")
+    if isinstance(topic, str) and topic.strip():
+        # A engine monta a frase do ponto pendente; a fala pode ficar só com ela.
+        out["pending_topic"] = topic
+        rt = "" if rt is None else rt
+    if not (isinstance(rt, str) and (rt.strip() or out)):
         # JSON valido mas sem fala usavel (faltando/null/vazio): NAO entregar o
         # objeto serializado como texto ao cliente (achado Codex) - falha fechada,
         # escala. O _extract_json passou, entao o safeguard de JSON-quebrado nao
         # pega este caso; e o mesmo perigo por outro branch.
         return {"response_text": "", "outcome": Outcome.ESCALATE}
-    out["response_text"] = rt
+    out["response_text"] = rt.strip()
 
     tech = _coerce_enum(data.get("technique"), Technique)
     if tech is not _MISSING and tech is not None:
@@ -362,7 +371,8 @@ def llm_generate(req: ReasonRequest) -> GeneratedTurn:
     data = _extract_json(raw)
     parsed = _parse_generated(raw, data)
     response_text = data.get("response_text") if data is not None else None
-    if not isinstance(response_text, str) or not response_text.strip():
+    usable = isinstance(response_text, str) and response_text.strip()
+    if not usable and "pending_topic" not in parsed:
         log_reason_decision(req, "generation", "generation_invalid", started)
     return GeneratedTurn(**parsed)
 
