@@ -482,3 +482,21 @@ def test_declaracao_numerica_continua_do_cliente():
     proposed = [{"kind": "schedule_preference", "value": "19h", "source": "customer", "quote": "Só posso às 19h."}]
     env = reason(_request(message="Só posso às 19h.", state=_state()), _gen(), _ok, lambda _req: proposed)
     assert json.loads(serialize(env))["state_update"]["set"][0]["source"] == "customer"
+
+
+def test_pergunta_de_horario_ainda_nao_declarado_fica():
+    from commercial_reasoner.service.qualification import asks_schedule_preference
+    question = "Qual horário você prefere, 9h ou 14h?"
+    assert not asks_schedule_preference(question, known_hours=False)
+    assert asks_schedule_preference(question, known_hours=True)
+    assert asks_schedule_preference("Você prefere estudar à noite ou no sábado?", known_hours=False)
+    assert asks_schedule_preference(
+        "Você prefere a turma de quarta à noite, das 19h às 21h30, ou a de sábado?", known_hours=False)
+    state = _state(_fact("schedule_preference", "sábado", "só posso sábado"))
+    env = reason(_request(message="me fala das turmas", state=state), _gen("No sábado há duas turmas. " + question), _ok)
+    assert env.response_text.endswith(question)
+
+
+def test_regra_ampla_de_encaminhamento_cobre_conteudo():
+    from commercial_reasoner.service.reasoning import _routed_by_playbook
+    assert _routed_by_playbook("conteúdo do curso", "Encaminhe todas as dúvidas à secretaria.")

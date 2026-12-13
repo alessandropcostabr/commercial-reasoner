@@ -139,6 +139,8 @@ def _routed_by_playbook(topic: str, playbook: str | None) -> bool:
     if not words or any(not _CONTENT_TOPIC.fullmatch(w) and w not in _TOPIC_FILLER for w in words):
         return True
     rules = " ".join(s for s in re.split(r"(?<=[.!?])\s+", playbook or "") if _ROUTING_RULE.search(_plain(s)))
+    if re.search(r"\b(?:todas?|todos|qualquer|quaisquer)\b", _plain(rules)):
+        return True  # regra ampla ("todas as dúvidas"): na dúvida, escala como hoje
     # Uma só categoria: regra que cita qualquer atributo de conteúdo cobre todos
     # ("conteúdo do curso" cobre "o que vou aprender"); na dúvida, escala como hoje.
     return bool(_CONTENT_TOPIC.search(_plain(rules)))
@@ -287,7 +289,9 @@ def reason(
     )
     experience_known = experience is not None or any(
         fact.kind == "experience" for fact in req._state_facts)
-    schedule_known = any(fact.kind in ("schedule_preference", "class_choice") for fact in req._state_facts)
+    schedule_facts = [f for f in req._state_facts if f.kind in ("schedule_preference", "class_choice")]
+    schedule_known = bool(schedule_facts)
+    known_hours = any(re.search(r"\d|\bhorario", _plain(f.value + " " + f.evidence.quote)) for f in schedule_facts)
     facts = req._state_facts
     req = req.model_copy(update={
         "rapport": with_qualification(req.rapport, experience, goal_asked),
@@ -310,10 +314,10 @@ def reason(
         else:
             gen = generate(req)
         response_text: str = gen["response_text"]
-        if schedule_known and asks_schedule_preference(response_text):
+        if schedule_known and asks_schedule_preference(response_text, known_hours):
             # Preferência já declarada: a pergunta sai da fala, sem nova chamada ao modelo.
             log_reason_decision(req, "attempt", "schedule_question_removed", attempt_started)
-            response_text = without_schedule_question(response_text)
+            response_text = without_schedule_question(response_text, known_hours)
         topic = gen.get("pending_topic")
         if (gen.get("outcome") == Outcome.ESCALATE and topic and not enrollment_requested
                 and not requests_human(req.message) and not _routed_by_playbook(topic, req.playbook)):
