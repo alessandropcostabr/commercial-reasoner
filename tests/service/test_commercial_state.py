@@ -109,11 +109,15 @@ def test_correcao_substitui_e_vai_na_nota_antes_da_mensagem(monkeypatch):
     assert [f["value"] for f in json.loads(serialize(env))["state_update"]["set"]] == ["só aos sábados"]
 
 
-def test_fato_repetido_nao_volta_no_set():
+def test_fato_repetido_so_volta_no_set_se_reafirmado_na_mensagem_atual():
     current = _fact("goal", "trabalhar em clínica", "clínica")
+    history = [{"role": "user", "text": "quero clínica"}]
+    proposed = [{"kind": "goal", "value": "Trabalhar em clínica", "source": "customer", "quote": "quero clínica"}]
+    env = reason(_request(state=_state(current), history=history), _gen(), _ok, lambda _req: proposed)
+    assert json.loads(serialize(env))["state_update"]["set"] == []
     proposed = [{"kind": "goal", "value": "Trabalhar em clínica", "source": "customer", "quote": "qual turma"}]
     env = reason(_request(state=_state(current)), _gen(), _ok, lambda _req: proposed)
-    assert json.loads(serialize(env))["state_update"]["set"] == []
+    assert [f["value"] for f in json.loads(serialize(env))["state_update"]["set"]] == ["Trabalhar em clínica"]
 
 
 def test_revisor_recebe_declaracoes_do_cliente_sem_pendencia(monkeypatch):
@@ -277,3 +281,64 @@ def test_extracao_recebe_interesse_e_origem_das_conversas(monkeypatch):
     assert data["other_conversations"] == [{"channel": "WABA - Clínica", "sector": "Clínica",
                                             "customer_messages": ["não quero o banho e tosa"]}]
     assert "só valem se" in calls[0][0]["content"]
+
+
+def test_escolha_e_objecao_de_outra_conversa_sao_descartadas():
+    other = {"crm": {"status": "unavailable", "opportunities": []}, "other_conversations": [{
+        "channel": "WABA", "sector": None, "last_activity_on": "2026-11-20",
+        "turns": [{"role": "user", "text": "quero a turma de sábado, mas achei caro"}],
+    }]}
+    proposed = [
+        {"kind": "class_choice", "value": "sábado", "source": "customer", "quote": "quero a turma de sábado"},
+        {"kind": "objection", "value": "preço", "source": "customer", "quote": "achei caro"},
+        {"kind": "constraint", "value": "orçamento", "source": "customer", "quote": "achei caro"},
+    ]
+    env = reason(_request(state=_state(), contact_context=other), _gen(), _ok, lambda _req: proposed)
+    assert [f["kind"] for f in json.loads(serialize(env))["state_update"]["set"]] == ["constraint"]
+
+
+def test_so_a_mensagem_atual_substitui_valor_vigente():
+    state = _state(_fact("schedule_preference", "noite", "noite"))
+    history = [{"role": "user", "text": "prefiro sábado de manhã"}, {"role": "bot", "text": "Certo."}]
+    proposed = [{"kind": "schedule_preference", "value": "sábado", "source": "customer",
+                 "quote": "prefiro sábado de manhã"},
+                {"kind": "goal", "value": "clínica", "source": "customer", "quote": "trabalhar em clínica"}]
+    env = reason(_request(message="quero trabalhar em clínica", state=state, history=history),
+                 _gen(), _ok, lambda _req: proposed)
+    # Preferência citada do history não substitui; goal vazio é preenchido.
+    assert [f["kind"] for f in json.loads(serialize(env))["state_update"]["set"]] == ["goal"]
+
+
+def test_topico_da_propria_mensagem_e_cortado_em_120_pontos_de_codigo():
+    message = "ção🐾" * 100
+    env = reason(_request(message=message, state=_state()), _gen("", pending_topic="outra coisa"), _ok)
+    assert json.loads(serialize(env))["pending"]["topic"] == message[:120]
+
+
+def test_escolha_de_turma_do_history_e_descartada():
+    history = [{"role": "user", "text": "quero a turma de sábado"}, {"role": "bot", "text": "Certo."}]
+    proposed = [
+        {"kind": "class_choice", "value": "sábado", "source": "customer", "quote": "quero a turma de sábado"},
+        {"kind": "class_choice", "value": "quarta", "source": "engine_inference", "quote": "essa mesmo"},
+    ]
+    env = reason(_request(message="essa mesmo", state=_state(), history=history), _gen(), _ok,
+                 lambda _req: proposed)
+    assert [f["value"] for f in json.loads(serialize(env))["state_update"]["set"]] == ["quarta"]
+
+
+def test_reafirmacao_de_kind_acumulado_nao_duplica():
+    state = _state(_fact("constraint", "orçamento curto", "achei caro"))
+    proposed = [{"kind": "constraint", "value": "orçamento curto", "source": "customer", "quote": "ainda acho caro"}]
+    seen = {}
+
+    def generate(req):
+        seen["facts"] = [(f.kind, f.evidence.quote) for f in req._state_facts]
+        return GeneratedTurn(response_text="Entendo.")
+
+    env = reason(_request(message="ainda acho caro", state=state), generate, _ok, lambda _req: proposed)
+    assert seen["facts"] == [("constraint", "ainda acho caro")]
+    assert len(json.loads(serialize(env))["state_update"]["set"]) == 1
+
+
+def test_prompt_de_extracao_pede_reafirmacao():
+    assert "reafirmou" in llm._EXTRACT_INSTRUCTION

@@ -118,6 +118,10 @@ def _verified_facts(req: ReasonRequest, proposed: list[dict]) -> list[Commercial
         if not isinstance(quote, str) or not quote.strip() or item.get("kind") == "pending_question":
             continue
         needle = quote.strip()
+        # Escolha de turma e objeção só valem ditas na mensagem atual: o history
+        # não traz data e pode guardar a escolha de uma turma já encerrada.
+        if item.get("kind") in ("class_choice", "objection") and needle not in req.message:
+            continue
         if any(needle in text for text in current):
             evidence = {"where": "current_conversation", "on": date.today().isoformat()}
         else:
@@ -135,11 +139,23 @@ def _verified_facts(req: ReasonRequest, proposed: list[dict]) -> list[Commercial
     return facts
 
 
-def _merge_facts(current: list[CommercialFact], new: list[CommercialFact]):
-    """Fato omitido fica; tipo de valor único é substituído; os demais acumulam."""
+def _merge_facts(current: list[CommercialFact], new: list[CommercialFact], message: str):
+    """Fato omitido fica; tipo de valor único é substituído; os demais acumulam.
+
+    Como no LATE, só a mensagem atual substitui um valor vigente: fato citado
+    do history ou de outra conversa apenas preenche um kind ainda vazio.
+    """
     facts, changed = list(current), []
+    filled = {fact.kind for fact in current}
     for fact in new:
-        if any(old.kind == fact.kind and _flat(old.value) == _flat(fact.value) for old in facts):
+        # Reafirmação na mensagem atual volta no set, para o LATE datar o valor de novo.
+        def _same(old):
+            return old.kind == fact.kind and _flat(old.value) == _flat(fact.value)
+        if any(map(_same, facts)):
+            if fact.evidence.quote not in message:
+                continue
+            facts = [old for old in facts if not _same(old)]  # reafirmado substitui, sem duplicar
+        if fact.kind in SINGLE_VALUE_KINDS and fact.kind in filled and fact.evidence.quote not in message:
             continue
         if fact.kind in SINGLE_VALUE_KINDS:
             # Um set por kind de valor único em cada update: vale o último proposto.
@@ -192,7 +208,7 @@ def reason(
         started = perf_counter()
         proposed = extract(req) if extract else []
         verified = _verified_facts(req, proposed)
-        req._state_facts, changed = _merge_facts(req.commercial_state.facts, verified)
+        req._state_facts, changed = _merge_facts(req.commercial_state.facts, verified, req.message)
         changed = changed[-10:]
         kinds = ",".join(sorted({fact.kind for fact in changed})) or "-"
         log_reason_decision(
