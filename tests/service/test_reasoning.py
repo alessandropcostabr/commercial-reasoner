@@ -459,6 +459,9 @@ def test_pergunta_comum_nao_conta_como_objetivo(draft):
 @pytest.mark.parametrize(("message", "declared"), [
     ("Nunca trabalhei na área, quero trabalhar em clínica veterinária, esse é meu objetivo.", True),
     ("Quero atuar com animais silvestres.", True),
+    ("Esse é meu objetivo.", True),
+    ("Isso é o meu objetivo!", True),
+    ("Esse é meu objetivo?", False),
     ("Quero trabalhar à noite?", False),
     ("Quero saber o preço.", False),
 ])
