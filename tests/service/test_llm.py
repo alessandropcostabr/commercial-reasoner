@@ -9,7 +9,7 @@ import uuid
 
 import pytest
 
-from commercial_reasoner.service.contract import GroundedFacts, ReasonRequest
+from commercial_reasoner.service.contract import GroundedFacts, ReasonRequest, Turn
 from commercial_reasoner.service.llm import (
     _persona_sem_exemplos,
     build_messages,
@@ -115,14 +115,18 @@ def test_persona_http_padrao_serve_produtos_distintos(monkeypatch, playbook):
     assert "responda à pergunta com os fatos verificados e mantenha outcome=continue" in prompt
 
 
-def test_messages_reinjeta_so_historico_do_cliente(monkeypatch, tmp_path):
+def test_messages_mostram_a_conversa_e_terminam_na_mensagem_atual(monkeypatch, tmp_path):
     monkeypatch.setenv("LLM_SOUL_PATH", str(tmp_path / "nao_existe.md"))
     monkeypatch.setenv("LLM_PLAYBOOK_PATH", str(tmp_path / "nao_existe2.md"))
     msgs = build_messages(_req())
     assert msgs[0]["role"] == "system"
-    assert msgs[1] == {"role": "user", "content": "oi"}
-    assert {"role": "assistant", "content": "ola!"} not in msgs
-    assert msgs[-1] == {"role": "user", "content": "quanto custa?"}
+    # A fala já enviada entra como contexto para o modelo não reabrir perguntas.
+    assert msgs[1:] == [
+        {"role": "user", "content": "oi"},
+        {"role": "assistant", "content": "ola!"},
+        {"role": "user", "content": "quanto custa?"},
+    ]
+    assert "mas não provam fato da oferta" in msgs[0]["content"]
 
 
 @pytest.mark.skipif(
@@ -164,11 +168,12 @@ def test_llm_jornada_sintetica_integracao_real(playbook, opening, interest):
         return verdict
 
     rapport = None
+    history = []  # Como o LATE desde a #5822: a conversa recente vai junto.
     for index, message in enumerate(messages):
         request = _req().model_copy(update={
             "correlation_token": str(uuid.uuid4()),
             "message": message,
-            "history": [],
+            "history": history[-20:],
             "rapport": rapport,
             "playbook": playbook,
             "stage": "qualificacao",
@@ -178,6 +183,7 @@ def test_llm_jornada_sintetica_integracao_real(playbook, opening, interest):
         if (rapport and rapport.get("goal_question_asked")) or has_declared_goal(message):
             assert not asks_goal_question(envelope.response_text)
         rapport = envelope.rapport
+        history = history + [Turn(role="user", text=message), Turn(role="bot", text=envelope.response_text)]
 
         if 1 <= index <= 3:
             assert rapport["professional_experience"] == "beginner"

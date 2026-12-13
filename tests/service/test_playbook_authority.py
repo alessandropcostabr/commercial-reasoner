@@ -413,3 +413,43 @@ def test_llm_jornada_sintetica_conversa_completa_sem_historico(repetition):
     ))
     assert next_step.outcome is Outcome.ESCALATE
     assert "encaminhar" in _plain(next_step.response_text)
+
+
+def test_ponto_pendente_de_turno_anterior_nao_volta(monkeypatch):
+    _mock_provider(monkeypatch, _pending("A turma é aos sábados.", "aula prática"), _verdict(True))
+    req = _request(OFFER_WITHOUT_PRACTICE, message="Só tem aos sábados?",
+                   history=[{"role": "user", "text": "Tem aula prática?"}])
+    envelope = reason(req, llm.llm_generate, llm.llm_verify)
+    assert envelope.response_text == f"A turma é aos sábados. {FALLBACK}"
+
+
+ROUTING_PLAYBOOK = (
+    "Instituto ExemploVet. Curso de Auxiliar Veterinário, presencial em Vila Ipê. "
+    "Turma aos sábados, das 8h às 17h, início em 13 de fevereiro de 2027. "
+    "Encaminhe à secretaria quando perguntarem sobre disponibilidade ou outra turma."
+)
+SATURDAY = ("O curso de Auxiliar Veterinário é presencial em Vila Ipê, aos sábados das 8h às 17h, "
+            "com início em 13 de fevereiro de 2027.")
+ANSWERED = [
+    {"role": "user", "text": "Oi, quero informações do curso de Auxiliar Veterinário."},
+    {"role": "bot", "text": SATURDAY},
+    {"role": "user", "text": "Tem aula prática?"},
+    {"role": "bot", "text": f"{SATURDAY} Sobre aula prática, preciso confirmar com a equipe."},
+]
+
+
+@real_model
+@pytest.mark.parametrize("repetition", range(5))
+def test_llm_jornada_sintetica_nao_reabre_ponto_e_encaminha_outra_turma(repetition):
+    # Reproduz o caso 15: perguntas já respondidas no histórico e regra de encaminhamento.
+    def turn(message, history):
+        return _run_synthetic(_request(ROUTING_PLAYBOOK, message=message, history=history,
+                                       rapport={"goal_question_asked": True}))
+
+    saturday = turn("Só tem aos sábados?", ANSWERED)
+    assert "pratic" not in _plain(saturday.response_text)
+    other = turn("Tem turma de quarta? Tem vaga?", ANSWERED + [
+        {"role": "user", "text": "Só tem aos sábados?"},
+        {"role": "bot", "text": SATURDAY},
+    ])
+    assert other.outcome is Outcome.ESCALATE

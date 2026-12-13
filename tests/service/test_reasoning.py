@@ -453,3 +453,15 @@ def test_objetivo_no_rascunho_conta_mesmo_sem_marcacao_do_avaliador(draft):
 ])
 def test_pergunta_comum_nao_conta_como_objetivo(draft):
     assert not asks_goal_question(draft)
+
+
+
+@pytest.mark.parametrize(("message", "declared"), [
+    ("Nunca trabalhei na área, quero trabalhar em clínica veterinária, esse é meu objetivo.", True),
+    ("Quero atuar com animais silvestres.", True),
+    ("Quero trabalhar à noite?", False),
+    ("Quero saber o preço.", False),
+])
+def test_objetivo_declarado_com_destino_explicito(message, declared):
+    from commercial_reasoner.service.qualification import has_declared_goal
+    assert has_declared_goal(message) is declared

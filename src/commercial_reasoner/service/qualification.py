@@ -51,6 +51,8 @@ _GOAL_TOPIC = re.compile(
 _DECLARED_GOAL = re.compile(
     r"(?:(?:eu )?quero |estou )(?:conhecer|conhecendo) (?:a|essa) (?:area|profissao|carreira)"
     r"|(?:eu )?quero (?:trabalhar|atuar|buscar (?:trabalho|emprego)) (?:na|nessa) area"
+    r"|(?:eu )?quero (?:trabalhar|atuar) (?:em|numa?|com) [a-z ]{3,40}"
+    r"|(?:esse|este|isso) e (?:o )?meu objetivo"
     r"|(?:eu )?quero [\w ]{1,60} por (?:lazer|diversao|hobby)"
 )
 _QUESTION_INVITATION = re.compile(r"\bme (?:conta|diz|conte|diga) (?=se |qual |o que )")
