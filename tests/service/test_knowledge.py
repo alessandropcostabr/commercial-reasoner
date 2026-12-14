@@ -165,7 +165,7 @@ def test_parse_do_gerador_normaliza_ids():
     assert "knowledge_conflict" not in parsed
 
 
-def test_revisor_ve_todos_os_itens_e_quais_foram_citados(monkeypatch):
+def test_revisor_ve_so_os_itens_citados(monkeypatch):
     calls = []
 
     async def provider(request, messages, **kwargs):
@@ -177,15 +177,16 @@ def test_revisor_ve_todos_os_itens_e_quais_foram_citados(monkeypatch):
     req._cited_items = [req.knowledge[0]]
     llm.llm_verify(req, "O curso tem 85 horas.")
     data = json.loads(calls[0][1]["content"])
-    # Todos os itens: o revisor também enxerga a divergência de um item não citado.
-    assert [item["id"] for item in data["knowledge"]] == ["104", "984"]
-    assert data["cited_item_ids"] == ["104"]
-    assert "Se outro item ou o playbook diverge desse atributo" in calls[0][0]["content"]
-    # Sem knowledge no request, o revisor não ganha as chaves nem a regra.
+    # Item não citado não chega ao revisor: não pode sustentar a fala (E1).
+    assert [item["id"] for item in data["knowledge"]] == ["104"]
+    assert "outro curso, minicurso, evento ou produto não tem suporte" in calls[0][0]["content"]
+    # A conferência de divergência continua vendo todos os itens.
+    conflict = json.loads(calls[1][1]["content"])
+    assert [item["id"] for item in conflict["knowledge"]] == ["104", "984"]
+    # Sem knowledge no request, o revisor não ganha a chave nem a regra.
     calls.clear()
     llm.llm_verify(_request(), "O curso tem 85 horas.")
-    data = json.loads(calls[0][1]["content"])
-    assert "knowledge" not in data and "cited_item_ids" not in data
+    assert "knowledge" not in json.loads(calls[0][1]["content"])
 
 
 def _review_provider(monkeypatch, answers):
