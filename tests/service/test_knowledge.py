@@ -230,3 +230,39 @@ def test_sem_itens_nao_ha_conferencia(monkeypatch):
     calls = _review_provider(monkeypatch, [json.dumps({"supported": True, "asks_goal": False})])
     assert llm.llm_verify(_request([]), "Olá.") == ReplyReview(True, False)
     assert len(calls) == 1
+
+
+def test_conflito_nomeado_tira_tambem_as_citacoes_de_apoio():
+    gen = lambda _r: GeneratedTurn(response_text="Tem 85 horas e leva 12 meses.",
+                                   cited_item_ids=["104", "984"], knowledge_conflict=["984", "916"])
+    body = _body(reason(_request([DURATION, MONTHS, OTHER_MONTHS]), gen, _ok))
+    assert [c["use"] for c in body["knowledge_citations"]] == ["conflict", "conflict"]
+
+
+def test_conferencia_roda_mesmo_apos_reprovacao_geral(monkeypatch):
+    _review_provider(monkeypatch, [json.dumps({"supported": False, "asks_goal": False}),
+                                   json.dumps({"conflict": True, "item_ids": ["984", "916"]})])
+    req = _request([MONTHS, OTHER_MONTHS])
+    assert llm.llm_verify(req, "Leva 12 meses.") == ReplyReview(False, False)
+    assert req._conflict_ids == ["984", "916"]
+
+
+def test_reprovacao_geral_se_mantem_com_conferencia_indisponivel(monkeypatch):
+    _review_provider(monkeypatch, [json.dumps({"supported": False, "asks_goal": True}), None])
+    assert llm.llm_verify(_request([DURATION]), "Leva 12 meses.") == ReplyReview(False, True)
+
+
+def test_item_citado_passa_pela_trava_sem_playbook(monkeypatch):
+    calls = _review_provider(monkeypatch, [json.dumps({"supported": True, "asks_goal": False}),
+                                           json.dumps({"conflict": False, "item_ids": []})])
+    online = {**DURATION, "answer": "O curso é online."}
+    req = ReasonRequest(correlation_token=str(uuid4()), message="é online?", stage="qualificacao",
+                        knowledge=[online])
+    req._cited_items = [req.knowledge[0]]
+    assert llm.llm_verify(req, "O curso é online.") == ReplyReview(True, False)
+    assert len(calls) == 2  # o parecer semântico continua rodando
+    # Sem item citado, a trava sem playbook segue reprovando sem chamar o modelo.
+    calls.clear()
+    req._cited_items = []
+    assert llm.llm_verify(req, "O curso é online.") == ReplyReview(False, False)
+    assert calls == []

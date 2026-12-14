@@ -318,7 +318,10 @@ def reason(
         if conflict and response_text:
             # Fontes divergentes: nenhum valor sai, só a frase do ponto pendente.
             log_reason_decision(req, "attempt", "knowledge_conflict_text_removed", attempt_started)
-            gen = GeneratedTurn({**gen, "response_text": "", "pending_topic": gen.get("pending_topic") or req.message})
+            # A fala some, e com ela as citações de apoio.
+            gen = GeneratedTurn({**gen, "response_text": "", "cited_item_ids": [],
+                                 "pending_topic": gen.get("pending_topic") or req.message})
+            req._cited_items = []
             response_text = ""
         if schedule_known and asks_schedule_preference(response_text, known_hours):
             # Preferência já declarada: a pergunta sai da fala, sem nova chamada ao modelo.

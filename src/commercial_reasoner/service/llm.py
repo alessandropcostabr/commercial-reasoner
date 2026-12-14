@@ -556,7 +556,8 @@ def _parse_review(raw: str) -> ReplyReview | None:
 
 def llm_verify(req: ReasonRequest, draft: str) -> ReplyReview | None:
     started = perf_counter()
-    if not req.playbook and _UNVERIFIED_OFFER_CLAIM.search(_plain(draft)):
+    # Sem playbook nem item citado, a afirmação de oferta não tem fonte possível.
+    if not req.playbook and not req._cited_items and _UNVERIFIED_OFFER_CLAIM.search(_plain(draft)):
         log_reason_decision(req, "review", "claim_guard_block", started)
         return ReplyReview(supported=False, asks_goal=False)
 
@@ -636,14 +637,16 @@ def llm_verify(req: ReasonRequest, draft: str) -> ReplyReview | None:
     review = _parse_review(text)
     if review is None:
         log_reason_decision(req, "review", "review_invalid", started)
-    elif not review.supported:
+        return None
+    if not review.supported:
         log_reason_decision(req, "review", "semantic_unsupported", started)
-    elif req.knowledge:
-        # O parecer geral não enxerga bem divergência entre fontes: conferência dedicada.
+    if req.knowledge:
+        # O parecer geral não enxerga bem divergência entre fontes: conferência dedicada,
+        # também após reprovação, para o conflito voltar citado no envelope.
         conflict = _knowledge_conflict(req, draft)
         if conflict is None:
             log_reason_decision(req, "review", "knowledge_check_unavailable", started)
-            return None
+            return None if review.supported else review
         if conflict:
             req._conflict_ids = list(dict.fromkeys(req._conflict_ids + conflict))
             log_reason_decision(req, "review", "knowledge_conflict", started)
