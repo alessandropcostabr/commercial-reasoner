@@ -154,7 +154,7 @@ _SCHEDULE_WORD = re.compile(
 
 
 _HOUR_DETAIL = re.compile(r"\d|\bhorarios?\b")
-_DAY_PERIOD = re.compile(r"\b(?:noites?|manhas?|tardes?|sabados?|domingos?|segundas?|tercas?|quartas?|quintas?|sextas?)\b")
+_DAY_PERIOD = re.compile(r"\b(?:dias?|noites?|manhas?|tardes?|sabados?|domingos?|segundas?|tercas?|quartas?|quintas?|sextas?)\b")
 
 
 def _asks_schedule(sentence: str, known_hours: bool = True) -> bool:

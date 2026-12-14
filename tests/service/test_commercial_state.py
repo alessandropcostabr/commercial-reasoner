@@ -492,6 +492,8 @@ def test_pergunta_de_horario_ainda_nao_declarado_fica():
     assert asks_schedule_preference("Você prefere estudar à noite ou no sábado?", known_hours=False)
     assert asks_schedule_preference(
         "Você prefere a turma de quarta à noite, das 19h às 21h30, ou a de sábado?", known_hours=False)
+    assert asks_schedule_preference(
+        "Você tem preferência por algum desses dias ou horários?", known_hours=False)
     state = _state(_fact("schedule_preference", "sábado", "só posso sábado"))
     env = reason(_request(message="me fala das turmas", state=state), _gen("No sábado há duas turmas. " + question), _ok)
     assert env.response_text.endswith(question)
