@@ -279,6 +279,7 @@ def test_item_citado_fora_do_assunto_reprova_a_fala(monkeypatch):
     assert req._conflict_ids == []  # fora do assunto não é conflito: não vira citação
     data = json.loads(calls[1][1]["content"])
     assert data["cited_item_ids"] == ["984"] and data["customer_message"] == req.message
+    assert "cada item de cited_item_ids pela sua question e answer" in calls[1][0]["content"]
 
 
 def test_fora_do_assunto_sem_item_citado_nao_reprova(monkeypatch):

@@ -669,10 +669,12 @@ _CONFLICT_INSTRUCTION = (
     "de knowledge. Há divergência quando duas fontes dão valores diferentes ou incompatíveis "
     "para o mesmo atributo, inclusive se o draft repete os dois valores. Um valor que só "
     "detalha ou restringe o outro sem contradizê-lo não diverge. "
-    "Confira também os itens de cited_item_ids: off_topic é true se o draft usa a resposta "
-    "de um deles para falar de outro curso, minicurso, evento ou produto que não o perguntado "
-    "em customer_message, ou para responder um assunto que o item não trata (ex.: a duração "
-    "do curso usada como prazo do certificado). "
+    # Julgar o item pela própria question/answer, não pelo uso no draft: perguntado
+    # sobre o uso, o modelo aceitava resposta que mistura curso e minicurso (CERT).
+    "Confira também cada item de cited_item_ids pela sua question e answer: off_topic é true "
+    "se algum deles trata de outro curso, minicurso, evento ou produto que não o perguntado em "
+    "customer_message, ou de um assunto diferente do perguntado (ex.: item sobre duração do curso "
+    "quando a pergunta é sobre o certificado). "
     'Retorne um objeto JSON {"conflict": <bool>, "item_ids": ["<id>", ...], "off_topic": <bool>} '
     "com os ids dos itens envolvidos na divergência (lista vazia sem divergência)."
 )
