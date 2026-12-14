@@ -314,6 +314,15 @@ def reason(
         else:
             gen = generate(req)
         response_text: str = gen["response_text"]
+        req._cited_items, conflict = _knowledge_refs(req, gen)
+        if conflict and response_text:
+            # Fontes divergentes: nenhum valor sai, só a frase do ponto pendente.
+            log_reason_decision(req, "attempt", "knowledge_conflict_text_removed", attempt_started)
+            # A fala some, e com ela as citações de apoio.
+            gen = GeneratedTurn({**gen, "response_text": "", "cited_item_ids": [],
+                                 "pending_topic": gen.get("pending_topic") or req.message})
+            req._cited_items = []
+            response_text = ""
         if schedule_known and asks_schedule_preference(response_text, known_hours):
             # Preferência já declarada: a pergunta sai da fala, sem nova chamada ao modelo.
             log_reason_decision(req, "attempt", "schedule_question_removed", attempt_started)
@@ -422,14 +431,48 @@ def reason(
         stage=gen.get("stage"),
         bant=bant,
         **(_state_fields(req, changed, outcome, gen, pending_topic) if req.commercial_state is not None else {}),
+        **({"knowledge_citations": _knowledge_citations(req, gen, outcome)} if req.knowledge is not None else {}),
     )
+
+
+def _knowledge_refs(req, gen) -> tuple[list, list[str]]:
+    """Itens citados que a engine aceita e ids em conflito, só entre os enviados.
+
+    Um item apontado em conflito nunca conta como citado: sem ele na evidência,
+    o revisor reprova a fala que se apoiar nele (regra de conflito da SPEC).
+    """
+    sent = {item.id: item for item in req.knowledge or ()}
+    # Um id basta: a divergência pode ser entre um item e o playbook.
+    named = [i for i in gen.get("knowledge_conflict") or () if i in sent]
+    conflict = list(dict.fromkeys(named + [i for i in req._conflict_ids if i in sent]))
+    cited = [sent[i] for i in dict.fromkeys(gen.get("cited_item_ids") or ()) if i in sent and i not in conflict]
+    return cited, conflict
+
+
+def _knowledge_citations(req, gen, outcome) -> list[dict]:
+    started = perf_counter()
+    cited, conflict = _knowledge_refs(req, gen)
+    if outcome == Outcome.ESCALATE:
+        cited = []  # a fala do gerador não sai da engine
+    log_reason_decision(req, "knowledge", f"cited={','.join(i.id for i in cited) or '-'} "
+                                          f"conflict={','.join(conflict) or '-'}", started)
+    revision = {item.id: item.revision for item in req.knowledge}
+    return ([{"id": item.id, "revision": item.revision, "use": "support"} for item in cited]
+            + [{"id": i, "revision": revision[i], "use": "conflict"} for i in conflict])
 
 
 def _state_fields(req, changed, outcome, gen, pending_topic) -> dict:
     # Só o ponto que o gerador nomeou vira pendência; escalate técnico
     # (matrícula, gate, provedor, revisor) segue com pending null.
     pending = None
-    if pending_topic and pending_topic.strip():
+    _, conflict = _knowledge_refs(req, gen)
+    if conflict and outcome != Outcome.ESCALATE:
+        # Itens divergentes: nenhum valor afirmado, o ponto segue como pendência.
+        pending = {
+            "topic": _echoed_topic(pending_topic or "", req) or req.message.strip()[:120],
+            "reason": "knowledge_conflict",
+        }
+    elif pending_topic and pending_topic.strip():
         # escalate escolhido pelo gerador = regra de encaminhamento do playbook.
         routed = gen.get("outcome") == Outcome.ESCALATE
         # O tópico não passa pelo revisor: fora do eco, vai a fala do próprio cliente.
