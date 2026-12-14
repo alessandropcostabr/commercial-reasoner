@@ -131,8 +131,9 @@ Uso na engine:
   pagamento vêm só de `grounded_facts`, e turma, data, horário, vaga e matrícula só do
   `playbook`;
 - o gerador recebe todos os itens e lista os ids que sustentam a fala;
-- o revisor recebe todos os itens e a lista dos citados: só um item citado prova
-  atributo descritivo;
+- o revisor recebe só os itens citados: só um item citado prova atributo descritivo,
+  e só se tratar do curso e do assunto perguntados (item de minicurso ou de outro
+  produto não sustenta resposta sobre o curso);
 - com itens enviados, uma conferência dedicada (uma chamada a mais ao modelo) compara
   cada atributo descritivo da fala com o playbook e com todos os itens; divergência
   reprova a fala, e conferência indisponível ou inválida leva ao texto neutro;
