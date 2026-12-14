@@ -645,13 +645,18 @@ def llm_verify(req: ReasonRequest, draft: str) -> ReplyReview | None:
     if req.knowledge:
         # O parecer geral não enxerga bem divergência entre fontes: conferência dedicada,
         # também após reprovação, para o conflito voltar citado no envelope.
-        conflict = _knowledge_conflict(req, draft)
-        if conflict is None:
+        check = _knowledge_conflict(req, draft)
+        if check is None:
             log_reason_decision(req, "review", "knowledge_check_unavailable", started)
             return None if review.supported else review
+        conflict, off_topic = check
         if conflict:
             req._conflict_ids = list(dict.fromkeys(req._conflict_ids + conflict))
             log_reason_decision(req, "review", "knowledge_conflict", started)
+            return ReplyReview(supported=False, asks_goal=review.asks_goal)
+        if off_topic:
+            # Item de outro curso/assunto sustentando a fala (K5): o parecer geral deixava passar.
+            log_reason_decision(req, "review", "knowledge_off_topic", started)
             return ReplyReview(supported=False, asks_goal=review.asks_goal)
     return review
 
@@ -664,15 +669,20 @@ _CONFLICT_INSTRUCTION = (
     "de knowledge. Há divergência quando duas fontes dão valores diferentes ou incompatíveis "
     "para o mesmo atributo, inclusive se o draft repete os dois valores. Um valor que só "
     "detalha ou restringe o outro sem contradizê-lo não diverge. "
-    'Retorne um objeto JSON {"conflict": <bool>, "item_ids": ["<id>", ...]} com os ids dos '
-    "itens envolvidos na divergência (lista vazia sem divergência)."
+    "Confira também os itens de cited_item_ids: off_topic é true se o draft usa a resposta "
+    "de um deles para falar de outro curso, minicurso, evento ou produto que não o perguntado "
+    "em customer_message, ou para responder um assunto que o item não trata (ex.: a duração "
+    "do curso usada como prazo do certificado). "
+    'Retorne um objeto JSON {"conflict": <bool>, "item_ids": ["<id>", ...], "off_topic": <bool>} '
+    "com os ids dos itens envolvidos na divergência (lista vazia sem divergência)."
 )
 
 
-def _knowledge_conflict(req: ReasonRequest, draft: str) -> list[str] | None:
-    """Ids de itens que divergem de um atributo afirmado no draft; None se indisponível."""
+def _knowledge_conflict(req: ReasonRequest, draft: str) -> tuple[list[str], bool] | None:
+    """(ids que divergem de um atributo do draft, item citado fora do assunto); None se indisponível."""
     data = {"playbook": req.playbook or "", "knowledge": [item.model_dump() for item in req.knowledge],
-            "draft": draft}
+            "cited_item_ids": [item.id for item in req._cited_items],
+            "customer_message": req.message, "draft": draft}
     messages = [
         {"role": "system", "content": _CONFLICT_INSTRUCTION},
         {"role": "user", "content": json.dumps(data, ensure_ascii=False)},
@@ -685,14 +695,15 @@ def _knowledge_conflict(req: ReasonRequest, draft: str) -> list[str] | None:
     except (ValueError, RecursionError):
         parsed = None
     if not (isinstance(parsed, dict) and type(parsed.get("conflict")) is bool
-            and isinstance(parsed.get("item_ids"), list)):
+            and isinstance(parsed.get("item_ids"), list) and type(parsed.get("off_topic")) is bool):
         return None
+    off_topic = parsed["off_topic"] and bool(req._cited_items)
     if not parsed["conflict"]:
-        return []
+        return [], off_topic
     sent = {item.id for item in req.knowledge}
     ids = [str(i) for i in parsed["item_ids"] if str(i) in sent]
     # Divergência sem id válido ainda reprova: o ponto não é afirmado.
-    return ids or ["?"]
+    return ids or ["?"], off_topic
 
 
 async def _provider_request(

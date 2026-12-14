@@ -134,7 +134,8 @@ Uso na engine:
 - o revisor recebe só os itens citados: só um item citado prova atributo descritivo,
   e só se tratar do curso e do assunto perguntados (item de minicurso ou de outro
   produto não sustenta resposta sobre o curso);
-- com itens enviados, uma conferência dedicada (uma chamada a mais ao modelo) compara
+- com itens enviados, uma conferência dedicada (uma chamada a mais ao modelo) reprova a
+  fala que usa um item citado sobre outro curso, produto ou assunto, e compara
   cada atributo descritivo da fala com o playbook e com todos os itens; divergência
   reprova a fala, e conferência indisponível ou inválida leva ao texto neutro;
 - se o gerador ou a conferência apontarem itens que divergem sobre o ponto pedido,
