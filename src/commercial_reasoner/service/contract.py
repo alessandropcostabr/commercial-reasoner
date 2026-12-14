@@ -225,6 +225,7 @@ class ReasonRequest(StrictContractModel):
     _cited_items: list[KnowledgeItem] = PrivateAttr(default_factory=list)
     # Ids que a conferência de divergência apontou neste turno (somados entre tentativas).
     _conflict_ids: list[str] = PrivateAttr(default_factory=list)
+    _off_topic_ids: list[str] = PrivateAttr(default_factory=list)
 
     correlation_token: str = Field(min_length=1, max_length=36)
     message: str = Field(min_length=1, max_length=4096)

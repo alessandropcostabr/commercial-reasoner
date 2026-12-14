@@ -134,10 +134,14 @@ Uso na engine:
 - o revisor recebe só os itens citados: só um item citado prova atributo descritivo,
   e só se tratar do curso e do assunto perguntados (item de minicurso ou de outro
   produto não sustenta resposta sobre o curso);
-- com itens enviados, uma conferência dedicada (uma chamada a mais ao modelo) reprova a
-  fala que usa um item citado sobre outro curso, produto ou assunto, e compara
+- com itens enviados, uma conferência dedicada (uma chamada a mais ao modelo) compara
   cada atributo descritivo da fala com o playbook e com todos os itens; divergência
   reprova a fala, e conferência indisponível ou inválida leva ao texto neutro;
+- quando a fala aprovada cita itens, uma classificação própria (outra chamada) lê só os
+  itens citados, a pergunta e o playbook e reprova a fala que se apoia em item de outro
+  curso, minicurso, evento, produto ou assunto; o item apontado fica marcado no turno e
+  reprova de novo, sem nova chamada, se a tentativa seguinte o citar; classificação
+  indisponível ou inválida leva ao texto neutro;
 - se o gerador ou a conferência apontarem itens que divergem sobre o ponto pedido,
   nenhum valor é afirmado: a fala vira só a frase de confirmação, os itens voltam com
   `use: "conflict"` e, com `commercial_state`, a pendência sai com
