@@ -195,11 +195,36 @@ class CommercialState(StrictContractModel):
         return self
 
 
+class KnowledgeItem(StrictContractModel):
+    # Item APROVADO da base de conhecimento do setor, escolhido pelo LATE
+    # (SPEC conjunta "conhecimento aprovado do Assist no CR"). Fonte só de
+    # atributo descritivo; nunca de preço, pagamento, turma, data, vaga ou matrícula.
+    id: str = Field(pattern=r"^[1-9][0-9]{0,18}$")
+    # Instante UTC da aprovação vigente, com microssegundos (ex.: 2026-12-13T12:00:00.000000Z).
+    revision: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$")
+    question: str = Field(min_length=1, max_length=300)
+    answer: str = Field(min_length=1, max_length=1500)
+
+    @field_validator("revision")
+    @classmethod
+    def revision_is_real_instant(cls, value):
+        try:
+            datetime.strptime(value, "%Y-%m-%dT%H:%M:%S.%fZ")
+        except ValueError:
+            raise ValueError("revision deve ser instante UTC valido") from None
+        return value
+
+
 class ReasonRequest(StrictContractModel):
     _retry_reason: Literal["experience", "goal", "unsupported", "schedule"] | None = PrivateAttr(default=None)
     _provider_deadline: float | None = PrivateAttr(default=None)
     _attempt: int = PrivateAttr(default=1)
     _state_facts: list[CommercialFact] = PrivateAttr(default_factory=list)
+    # Itens que a fala da tentativa atual citou, fora os que o gerador apontou
+    # em conflito: é a única evidência de knowledge que o revisor vê.
+    _cited_items: list[KnowledgeItem] = PrivateAttr(default_factory=list)
+    # Ids que a conferência de divergência apontou neste turno (somados entre tentativas).
+    _conflict_ids: list[str] = PrivateAttr(default_factory=list)
 
     correlation_token: str = Field(min_length=1, max_length=36)
     message: str = Field(min_length=1, max_length=4096)
@@ -213,6 +238,22 @@ class ReasonRequest(StrictContractModel):
     # Objeto (mesmo com facts vazio) liga os campos novos do envelope; ausente
     # ou null mantém o contrato anterior byte a byte.
     commercial_state: CommercialState | None = None
+    # Lista (mesmo vazia) liga a chave `knowledge` do envelope; ausente ou null
+    # mantém o contrato anterior byte a byte.
+    knowledge: list[KnowledgeItem] | None = Field(default=None, max_length=5)
+
+    @field_validator("knowledge")
+    @classmethod
+    def knowledge_is_unique_and_bounded(cls, items):
+        if items is None:
+            return items
+        if len({item.id for item in items}) != len(items):
+            raise ValueError("knowledge repete id")
+        size = len(json.dumps([item.model_dump() for item in items], ensure_ascii=False,
+                              separators=(",", ":")).encode("utf-8"))
+        if size > 8192:
+            raise ValueError("knowledge excede 8 KiB")
+        return items
 
     @field_validator("playbook", mode="before")
     @classmethod
@@ -280,6 +321,8 @@ class ResponseEnvelope(BaseModel):
     # duas chaves não são serializadas. Com estado, pending sai mesmo nulo.
     state_update: Optional[dict] = None
     pending: Optional[dict] = None
+    # Só com knowledge no request: [{id, revision, use: support|conflict}].
+    knowledge_citations: Optional[list] = None
 
 
 def make_event_id(correlation_token: str) -> str:
@@ -299,6 +342,7 @@ def build_envelope(
     bant: Optional[dict] = None,
     state_update: Optional[dict] = None,
     pending: Optional[dict] = None,
+    knowledge_citations: Optional[list] = None,
     now: Optional[datetime] = None,
 ) -> ResponseEnvelope:
     ts = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
@@ -315,6 +359,7 @@ def build_envelope(
         outcome=outcome,
         state_update=state_update,
         pending=pending,
+        knowledge_citations=knowledge_citations,
     )
 
 
@@ -327,6 +372,8 @@ def serialize(envelope: ResponseEnvelope) -> bytes:
     `mode='json'` resolve Enum->str e None->null.
     """
     absent = {"state_update", "pending"} if envelope.state_update is None else set()
+    if envelope.knowledge_citations is None:
+        absent.add("knowledge_citations")
     return json.dumps(
         envelope.model_dump(mode="json", exclude=absent),
         separators=(",", ":"),

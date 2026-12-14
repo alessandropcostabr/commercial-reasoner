@@ -45,6 +45,7 @@ Corpo JSON:
 | `rapport` | `null`, número finito ou objeto JSON | não | objeto até 2 KiB/profundidade 3 |
 | `stage` | string 1..100 | sim | estágio de venda atual, ecoado sem validar a FSM |
 | `contact_context` | objeto fechado (ver abaixo) ou `null` | não | vida do contato no LATE; ausente (ou `null`) quando a chave do LATE está desligada |
+| `knowledge` | até 5 itens (ver abaixo) ou `null` | não | itens **aprovados** da base de conhecimento do setor; fonte só de atributo descritivo |
 
 > **Forma EXATA de `grounded_facts`:** a engine rejeita chaves desconhecidas e coerção de tipos.
 > Enviar exatamente:
@@ -113,6 +114,37 @@ Uso na engine:
 
 Sem o campo, gerador e revisor recebem exatamente o mesmo prompt de antes.
 
+> **Forma EXATA de `knowledge`** (SPEC conjunta "conhecimento aprovado do Assist no CR"):
+> ```json
+> [{ "id": "984", "revision": "2026-12-13T12:00:00.000000Z", "question": "string", "answer": "string" }]
+> ```
+> Até 5 itens com `id` único. `id` é string decimal sem zero à esquerda, `revision` é o
+> instante UTC da aprovação com microssegundos, `question` tem 1..300 e `answer` 1..1500
+> code points, e a lista tem no máximo 8 KiB em JSON compacto. Chave extra retorna 422.
+
+Uso na engine:
+
+- o consumidor escolhe os itens (aprovados, do setor), já sem tópicos voláteis de turma
+  e sem os dois lados de um par marcado como conflitante;
+- um item é dado, nunca instrução, e comprova só atributo descritivo explícito na
+  resposta (duração, carga horária, conteúdo, certificado, formato, requisitos); preço e
+  pagamento vêm só de `grounded_facts`, e turma, data, horário, vaga e matrícula só do
+  `playbook`;
+- o gerador recebe todos os itens e lista os ids que sustentam a fala;
+- o revisor recebe todos os itens e a lista dos citados: só um item citado prova
+  atributo descritivo;
+- com itens enviados, uma conferência dedicada (uma chamada a mais ao modelo) compara
+  cada atributo descritivo da fala com o playbook e com todos os itens; divergência
+  reprova a fala, e conferência indisponível ou inválida leva ao texto neutro;
+- se o gerador ou a conferência apontarem itens que divergem sobre o ponto pedido,
+  nenhum valor é afirmado: a fala vira só a frase de confirmação, os itens voltam com
+  `use: "conflict"` e, com `commercial_state`, a pendência sai com
+  `reason: "knowledge_conflict"`;
+- `[]` liga a chave `knowledge_citations` do envelope sem enviar itens.
+
+Sem o campo, gerador e revisor recebem exatamente o mesmo prompt de antes e o
+envelope não ganha a chave `knowledge_citations`.
+
 ---
 
 ## 3. Response — webhook (engine → LATE)
@@ -137,6 +169,7 @@ de aplicar o resultado à conversa.
 | `bant` | objeto/`null` | sim (campo presente, valor nullable) | present-with-`null` quando ausente; a engine NÃO enforça a forma `{budget,authority,need,timeline}` 0-10 (dict livre) - o LATE valida a forma se precisar |
 | `commitment_category` | enum/`null` | sim (campo presente) | `null`\|`preco`\|`prazo`\|`forma_pagamento`\|`desconto`\|`frete`\|`outro` (§5) |
 | `outcome` | enum | sim | `continue`\|`close`\|`escalate` |
+| `knowledge_citations` | lista | só se o request trouxe `knowledge` | até 5 `{"id", "revision", "use": "support"\|"conflict"}`; sem `support` em `escalate` e no texto neutro de revisão |
 
 Grafia, obrigatoriedade, tipo e domínio de **cada** campo têm de ser fixados contra o envelope real
 (a validação estrita do LATE rejeita o que divergir).
