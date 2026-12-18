@@ -12,7 +12,8 @@ _DAY = r"(?:segunda|terca|quarta|quinta|sexta|sabado|domingo)"
 _CLOCK = r"\d{1,2}(?:h\d{0,2}|:\d{2})"
 _TIME = rf"(?:manha|tarde|noite|{_CLOCK})"
 _CODE = r"[a-z]{1,4}-\d{1,4}"
-_SLOT = rf"(?:{_DAY}(?: (?:de |a |as )?{_TIME})?|{_TIME}|{_CODE})"
+_RANGE = rf"{_CLOCK} (?:ate (?:as )?|as ){_CLOCK}"
+_SLOT = rf"(?:{_RANGE}|(?:{_DAY}(?: (?:de |a |as )?{_TIME})?|{_TIME}|{_CODE})(?:,? das {_RANGE})?)"
 _LABEL = rf"(?:a |as |na |no |aos? )?(?:turma )?(?:de |da |do |das |dos )?({_SLOT})"
 _PICK = re.compile(
     r"(?:(?:sim|agora|entao|na verdade),? )?(?:eu )?(?:ja )?"
@@ -26,13 +27,17 @@ _RETRACT = re.compile(
     r"|nao tenho (?:nenhuma )?turma (?:escolhida|definida)"
     r"|desfaco (?:a )?minha escolha de turma)(?: ainda)?"
 )
+_REJECT = re.compile(
+    r"(?:(?:calma|na verdade|desculpa|opa|nao),? )?(?:eu )?(?:ainda )?"
+    r"(?:nao (?:quero(?: mais)?|escolhi|escolho|confirmei)|desisti da) " + _LABEL
+)
 _ONLY_RESEARCH = re.compile(r"(?:eu )?(?:estou|to) (?:apenas|so) (?:pesquisando|avaliando)")
 _STATUS = re.compile(r"(?:eu )?(?:ja )?escolhi (?:alguma turma\??|(?:uma|minha) turma\?)")
 _OFFER_SLOT = re.compile(rf"\b{_SLOT}\b")
 _COMPONENT = re.compile(rf"\b(?:{_DAY}|{_TIME}|{_CODE})\b")
 _OFFER_DOUBT = re.compile(r"\b(?:nao|sem|indisponivel|lotad[ao]|cancelad[ao]|talvez)\b")
 _OFFER = re.compile(r"\b(?:turmas?|aulas?|recomendo|opcao|opcoes)\b")
-_INTERVAL = re.compile(rf"(?:,? das {_CLOCK} (?:ate |as ){_CLOCK})\b")
+_INTERVAL = re.compile(_RANGE)
 
 
 def _text(text: str) -> str:
@@ -51,6 +56,10 @@ def retracts_choice(message: str) -> bool:
 
 
 def _slots(text: str) -> set[str]:
+    # O término faz parte do intervalo, mas não identifica o início de outra turma.
+    if interval := _INTERVAL.search(text):
+        end = interval[0].split()[-1]
+        return set(_COMPONENT.findall(text[:-len(end)])) | {f"fim={end}"}
     return set(_COMPONENT.findall(text))
 
 
@@ -66,7 +75,7 @@ def _offers(req: ReasonRequest) -> list[set[str]]:
         if not (_OFFER.search(part) or re.fullmatch(_LABEL, part.rstrip("?"))):
             continue
         # "Sábado de manhã, das 9h às 11h30" é uma só opção.
-        labels = _OFFER_SLOT.findall(_INTERVAL.sub("", part))
+        labels = _OFFER_SLOT.findall(part)
         offers.extend(_slots(label) for label in labels)
     return offers
 
@@ -83,6 +92,11 @@ def accepts_choice(req: ReasonRequest, fact: CommercialFact) -> bool:
     for statement in reversed(_statements(req.message)):
         if _RETRACT.fullmatch(statement):
             return False
+        if rejected := _REJECT.fullmatch(statement):
+            refused = _slots(rejected[1])
+            if refused <= wanted or wanted <= refused:
+                return False
+            continue
         if _REFERENCE.fullmatch(statement):
             return statement in evidence and len(offered) == 1 and wanted <= offered[0]
         pick = _PICK.fullmatch(statement)

@@ -183,3 +183,36 @@ def test_recomendacao_e_revisao_veem_a_disponibilidade_sem_inventar_escolha(monk
         facts = {f["kind"]: f["quote"] for f in reviewed["customer_declarations"]}
         assert facts["schedule_preference"] == "Prefiro sábado de manhã."
         assert "class_choice" not in facts
+
+
+@pytest.mark.parametrize("value,accepted", [
+    ("sábado às 9h", True),
+    ("turma de sábado de manhã, das 9h às 11h30", True),
+    ("sábado às 11h30", False),  # término não é início
+    ("sábado às 10h", False),
+])
+def test_intervalo_e_uma_so_oferta_com_horario_de_inicio(value, accepted):
+    req = _request("Essa mesmo.", "Turma de sábado de manhã, das 9h às 11h30.")
+    out = reason(req, extract=lambda _: [_proposal(req.message, value, "engine_inference")])
+    assert [f["value"] for f in out.state_update["set"]] == ([value] if accepted else [])
+
+
+@pytest.mark.parametrize("last,accepted", [
+    ("Não quero a turma de quarta.", False),
+    ("Na verdade, não quero mais a de quarta.", False),
+    ("Eu não escolhi a turma de quarta.", False),
+    ("Não quero a turma de sábado.", True),
+    ("Não quero saber os preços agora.", True),
+])
+def test_recusa_posterior_so_invalida_a_opcao_contestada(last, accepted):
+    quote = "Escolho a turma de quarta."
+    req = _request(quote + " " + last)
+    out = reason(req, extract=lambda _: [_proposal(quote, "turma de quarta")])
+    assert [f["value"] for f in out.state_update["set"]] == (["turma de quarta"] if accepted else [])
+    assert out.state_update["clear"] == []
+
+
+def test_intervalo_sem_dia_tambem_identifica_uma_unica_turma():
+    req = _request("Essa mesmo.", "Turma das 9h às 11h30.")
+    out = reason(req, extract=lambda _: [_proposal(req.message, "turma das 9h", "engine_inference")])
+    assert [f["value"] for f in out.state_update["set"]] == ["turma das 9h"]
