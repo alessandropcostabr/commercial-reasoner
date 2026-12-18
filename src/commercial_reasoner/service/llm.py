@@ -184,6 +184,13 @@ def build_system_prompt(req: ReasonRequest) -> str:
                        "pending_topic.\n",
 
     }.get(req._retry_reason, "")
+    if req._retry_reason == "unsupported" and any(
+        f.kind == "schedule_preference" and f.source == "customer" for f in req._state_facts
+    ):
+        retry_instruction += (
+            "Se pediu uma recomendação, combine a disponibilidade declarada com o dia e "
+            "período explícitos no playbook. Recomende sem presumir decisão ou vaga.\n"
+        )
     goal_instruction = ""
     if req._retry_reason == "goal" or goal_asked_in(req.rapport) or has_declared_goal(req.message):
         goal_instruction = (
@@ -330,6 +337,8 @@ def _state_note(req: ReasonRequest) -> str:
         "por quê citando a própria declaração do cliente (ex.: 'como você prefere estudar à "
         "noite'); "
         "se nenhuma for compatível, diga isso ao cliente com outcome=continue, sem encaminhar. "
+        "Disponibilidade e recomendação não significam escolha, reserva ou matrícula. "
+        "Respeite a correção mais recente do cliente mesmo se o histórico discordar. "
         "Não pergunte de novo o que já está aqui."
     )
 
@@ -352,7 +361,9 @@ _EXTRACT_INSTRUCTION = (
     "Pergunta do cliente não é declaração: 'tem vaga na turma de quarta?' não declara "
     "preferência nem escolha. Quando o cliente responde escolhendo uma turma ou um dia "
     "oferecido pelo atendimento ('às quartas-feiras', 'essa mesmo'), o fato é class_choice, "
-    "não schedule_preference.\n"
+    "não schedule_preference. Para class_choice use apenas um aceite da mensagem atual, "
+    "com o dia, horário ou código escolhido em value e o aceite completo em quote. "
+    "Uma recomendação, disponibilidade ou negação nunca preenche class_choice.\n"
     "Percorra todas as falas do cliente, de todas as conversas, e extraia cada kind "
     "declarado; uma fala pode trazer mais de um fato.\n"
     "Inclua só fatos novos, que mudaram em relação a state, ou que o cliente reafirmou na "
@@ -621,7 +632,8 @@ def llm_verify(req: ReasonRequest, draft: str) -> ReplyReview | None:
         instruction += (
             "\ncustomer_declarations comprova somente o que o cliente disse sobre si "
             "(objetivo, experiência, preferência, restrição, escolha), nunca preço, prazo, "
-            "vaga, conteúdo ou atributo da oferta."
+            "vaga, conteúdo ou atributo da oferta. Uma preferência pode justificar uma "
+            "recomendação compatível com o playbook, sem implicar uma escolha pelo cliente."
         )
         data = {
             "customer_declarations": [

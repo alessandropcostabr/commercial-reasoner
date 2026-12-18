@@ -19,6 +19,7 @@ from typing import Callable, NamedTuple, Optional
 
 from ..memory import canonical_from_mapping, check_response
 from .bant import _plain, score_bant
+from .class_choice import accepts_choice, choice_reply, retracts_choice
 from .commitment import classify_commitment
 from pydantic import ValidationError
 
@@ -194,12 +195,15 @@ def _verified_facts(req: ReasonRequest, proposed: list[dict]) -> list[Commercial
         if source == "customer" and isinstance(value, str) and not (_key_words(value) & _key_words(needle)):
             source = "engine_inference"
         try:
-            facts.append(CommercialFact.model_validate({
+            fact = CommercialFact.model_validate({
                 "kind": item.get("kind"), "value": value, "source": source,
                 "evidence": {**evidence, "quote": needle},
-            }))
+            })
         except ValidationError:
             continue
+        if fact.kind == "class_choice" and not accepts_choice(req, fact):
+            continue
+        facts.append(fact)
     return facts
 
 
@@ -268,15 +272,23 @@ def reason(
     goal_addressed = goal_asked or any(map(has_declared_goal, [req.message, *earlier]))
     from_state = None
     changed: list[CommercialFact] = []
+    cleared: list[str] = []
     if req.commercial_state is not None:
         started = perf_counter()
         proposed = extract(req) if extract else []
         verified = _verified_facts(req, proposed)
-        req._state_facts, changed = _merge_facts(req.commercial_state.facts, verified, req.message)
+        current = req.commercial_state.facts
+        # Uma troca explícita já substitui a escolha. Nunca mande set e clear juntos.
+        if (any(f.kind == "class_choice" for f in current) and retracts_choice(req.message)
+                and not any(f.kind == "class_choice" for f in verified)):
+            cleared.append("class_choice")
+            current = [f for f in current if f.kind not in cleared]
+        req._state_facts, changed = _merge_facts(current, verified, req.message)
         changed = changed[-10:]
         kinds = ",".join(sorted({fact.kind for fact in changed})) or "-"
         log_reason_decision(
-            req, "state", f"state_set={kinds} state_discarded={len(proposed) - len(verified)}", started,
+            req, "state", f"state_set={kinds} state_discarded={len(proposed) - len(verified)}"
+            + (" state_clear=class_choice" if cleared else ""), started,
         )
         # O estado também alimenta as travas determinísticas de repetição.
         goal_addressed = goal_addressed or any(fact.kind == "goal" for fact in req._state_facts)
@@ -298,6 +310,7 @@ def reason(
     })
     req._state_facts = facts
 
+    own_choice = choice_reply(req)
     canonical = canonical_from_mapping(req.grounded_facts.model_dump())
     # O contrato atual não fornece uma ação verificada de matrícula.
     enrollment_requested = requests_enrollment(req.message)
@@ -305,6 +318,13 @@ def reason(
     for attempt in range(2):
         req._attempt = attempt + 1
         attempt_started = perf_counter()
+        if own_choice:
+            # Só declara o estado do contato. Não há informação da oferta para revisar.
+            log_reason_decision(req, "attempt", "choice_status", attempt_started)
+            response_text = own_choice
+            outcome = Outcome.CONTINUE
+            gen = GeneratedTurn(response_text=response_text, commitment_category=None)
+            break
         if enrollment_requested:
             gen = GeneratedTurn(
                 response_text=_ESCALATION_TEXT,
@@ -430,7 +450,7 @@ def reason(
         rapport=rapport,
         stage=gen.get("stage"),
         bant=bant,
-        **(_state_fields(req, changed, outcome, gen, pending_topic) if req.commercial_state is not None else {}),
+        **(_state_fields(req, changed, cleared, outcome, gen, pending_topic) if req.commercial_state is not None else {}),
         **({"knowledge_citations": _knowledge_citations(req, gen, outcome)} if req.knowledge is not None else {}),
     )
 
@@ -461,7 +481,7 @@ def _knowledge_citations(req, gen, outcome) -> list[dict]:
             + [{"id": i, "revision": revision[i], "use": "conflict"} for i in conflict])
 
 
-def _state_fields(req, changed, outcome, gen, pending_topic) -> dict:
+def _state_fields(req, changed, cleared, outcome, gen, pending_topic) -> dict:
     # Só o ponto que o gerador nomeou vira pendência; escalate técnico
     # (matrícula, gate, provedor, revisor) segue com pending null.
     pending = None
@@ -481,6 +501,6 @@ def _state_fields(req, changed, outcome, gen, pending_topic) -> dict:
             "reason": "routing_rule" if routed else "missing_source",
         }
     return {
-        "state_update": {"set": [fact.model_dump(mode="json") for fact in changed], "clear": []},
+        "state_update": {"set": [fact.model_dump(mode="json") for fact in changed], "clear": cleared},
         "pending": pending,
     }
