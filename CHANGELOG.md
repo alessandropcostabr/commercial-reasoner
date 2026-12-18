@@ -2,6 +2,10 @@
 
 ## Em revisão
 
+- Em recomendações de turma, a revisão confere a grade do curso e o horário
+  declarado pelo cliente separadamente. Após um veto, o gerador recebe uma
+  orientação mais curta para informar só o horário compatível. A nova proposta
+  continua sujeita às verificações de conteúdo e preço.
 - O estado comercial passa a exigir evidência de escolha na fala atual.
   A disponibilidade continua útil para recomendar horários. Perguntas e
   recomendações por si só deixam a escolha em aberto.
