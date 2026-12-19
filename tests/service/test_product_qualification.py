@@ -1011,3 +1011,26 @@ def test_v1_two_doubts_without_source_give_one_confirmation_j5():
                draft="", pending="quanto tempo dura o curso e quando começa")
     assert out["response_text"].count("informação confirmada") == 1
     assert out["pending"]["reason"] == "missing_source" and "?" not in out["response_text"]
+
+
+def test_v1_new_profile_takes_student_age_and_goal_in_one_message_q2():
+    message = "É para minha filha Ana, ela tem 17 anos e quer trabalhar em clínica."
+    data = age_data(age=None, fit="unknown", schedule=None, beneficiary=False, message=message)
+    changes = [{"id": "beneficiary", "op": "set", "value": "other", "quote": "É para minha filha Ana"},
+               {"id": "student_name", "op": "set", "value": "Ana", "quote": "minha filha Ana"},
+               {"id": "student_age", "op": "set", "value": 17, "quote": "ela tem 17 anos"}]
+    out = call(data, changes=changes, kind="discovery",
+               facts=[{"kind": "goal", "value": "trabalhar em clínica", "source": "customer",
+                       "quote": "ela tem 17 anos e quer trabalhar em clínica"}])
+    assert out["qualification_update"]["changes"] == changes
+    assert [f["kind"] for f in out["state_update"]["set"]] == ["goal"]
+    assert out["response_text"].count("?") <= 1
+
+
+def test_v1_spontaneous_answer_after_decline_is_accepted_j4():
+    message = "Ela tem 17 anos, na verdade."
+    data = age_data(age=None, fit="unknown", schedule=None, message=message)
+    data["qualification"]["declined"] = ["student_age"]
+    change = {"id": "student_age", "op": "set", "value": 17, "quote": message}
+    out = call(data, changes=[change], kind="discovery")
+    assert out["qualification_update"]["changes"] == [change]
