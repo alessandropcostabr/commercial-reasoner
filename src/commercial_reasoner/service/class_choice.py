@@ -106,8 +106,10 @@ def accepts_choice(req: ReasonRequest, fact: CommercialFact) -> bool:
         if statement not in evidence:
             return False
         selected = _slots(match[1])
-        if pick and selected == wanted:
-            return True
+        if pick and wanted <= selected:
+            # O valor pode resumir a escolha dita por extenso, desde que não
+            # designe também outra turma da oferta anterior.
+            return all(selected <= slot for slot in offered if wanted <= slot)
         # Dia isolado precisa de oferta anterior. Só uma opção compatível
         # permite completar o período que o cliente deixou implícito.
         options = [slot for slot in offered if selected <= slot]

@@ -216,3 +216,30 @@ def test_intervalo_sem_dia_tambem_identifica_uma_unica_turma():
     req = _request("Essa mesmo.", "Turma das 9h às 11h30.")
     out = reason(req, extract=lambda _: [_proposal(req.message, "turma das 9h", "engine_inference")])
     assert [f["value"] for f in out.state_update["set"]] == ["turma das 9h"]
+
+
+TWO_WEDNESDAYS = "Temos a turma de quarta de manhã e a de quarta à noite."
+
+
+@pytest.mark.parametrize("offer,value,accepted", [
+    ("Turma de quarta à noite.", "turma de quarta", True),
+    (OPTIONS, "turma de quarta", True),
+    (None, "turma de quarta", True),
+    (TWO_WEDNESDAYS, "turma de quarta", False),  # o resumo designaria duas turmas
+    (TWO_WEDNESDAYS, "turma de quarta à noite", True),
+    (OPTIONS, "turma de sábado", False),
+    (OPTIONS, "turma da noite", True),
+])
+def test_valor_resumido_de_escolha_explicita_review_pr40(offer, value, accepted):
+    # Review P2 da #40: o extrator pode resumir a turma escolhida por extenso.
+    quote = "Escolho a turma de quarta à noite."
+    req = _request(quote, offer)
+    out = reason(req, extract=lambda _: [_proposal(quote, value)])
+    assert [f["value"] for f in out.state_update["set"]] == ([value] if accepted else [])
+
+
+def test_valor_resumido_nao_ignora_recusa_posterior():
+    quote = "Escolho a turma de quarta à noite."
+    req = _request(quote + " Não quero a turma de quarta.", OPTIONS)
+    out = reason(req, extract=lambda _: [_proposal(quote, "turma de quarta")])
+    assert out.state_update["set"] == []
