@@ -413,10 +413,12 @@ def supported_changes(q: Qualification, proposal: TurnProposal, message: str, fa
             raise ValueError("reopen requires a mark")
         if (change.id == "age_eligible" and change.op == "set" and not proposal.age_rule):
             raise ValueError("eligibility requires verified age rule")
-        if change.op == "set" and any(
-            item.id == change.id and item.source == "verified" and item.value != change.value
+        if change.op in {"set", "clear"} and any(
+            item.id == change.id and item.source == "verified"
+            and (change.op == "clear" or item.value != change.value)
             for item in q.known
         ):
+            # A conversation never edits or erases the integrator's verified record.
             raise ValueError("conflict with verified data")
     return changes
 

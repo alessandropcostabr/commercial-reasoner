@@ -757,3 +757,63 @@ def test_v1_clarify_never_reaches_generation_or_review(monkeypatch):
     assert len(calls) == 2
     assert out["qualification_update"]["action"] == "clarify"
     assert "mudar de área" not in out["response_text"] and "noite" not in out["response_text"]
+
+
+def test_v1_output_over_budget_drops_changes_and_state_without_truncation():
+    quote = "😀" * 300
+    data = payload(quote)
+    q = data["qualification"]
+    ids = ["beneficiary", "contact_name", "student_name", "age_eligible", "payer", "goal",
+           "experience", "schedule_preference", "intent"]
+    phase = {"goal": "descobrir", "experience": "descobrir", "schedule_preference": "compatibilidade",
+             "intent": "compatibilidade"}
+    q.update(fields=[{"id": i, "phase": phase.get(i, "identificar"), "required": i not in {"student_name", "payer", "experience"},
+                      **({"when": {"field": "beneficiary", "equals": "other"}} if i == "student_name" else {})}
+                     for i in ids],
+             known=[{"id": "beneficiary", "value": "other", "source": "customer"}], asked=[], focus=None)
+    out = call(data, changes=[{"id": i, "op": "decline", "quote": quote} for i in ids[1:]], kind="discovery")
+    assert out["qualification_update"]["changes"] == []
+    assert out["qualification_update"]["action"] == "hold"
+    assert out["state_update"] == {"set": [], "clear": []}
+
+
+def test_v1_financial_gate_escalates_with_handoff():
+    data = known_self("Quanto custa?", grounded_facts={"prices": [{"modality": "upfront", "value": 1200}],
+                                                       "other_numbers": []})
+    out = call(data, draft="Custa R$ 999,00.")
+    assert (out["outcome"], out["qualification_update"]["action"]) == ("escalate", "handoff")
+    assert "999" not in out["response_text"]
+
+
+@pytest.mark.parametrize("change,known", [
+    ({"id": "goal", "op": "decline", "quote": "Prefiro não dizer."}, [GOAL]),  # decline exige lacuna
+    ({"id": "goal", "op": "reopen", "quote": "Prefiro não dizer."}, []),  # reopen exige marca
+    ({"id": "contact_name", "op": "set", "value": "Ana", "quote": "Prefiro não dizer."}, []),  # conflita com verificado
+    ({"id": "contact_name", "op": "clear", "quote": "Prefiro não dizer."}, []),  # cadastro verificado não se apaga
+])
+def test_v1_impossible_operations_reject_the_whole_proposal(change, known):
+    out = call(known_self("Prefiro não dizer.", known), changes=[change], kind="discovery")
+    assert (out["qualification_update"]["changes"], out["qualification_update"]["action"]) == ([], "hold")
+
+
+@pytest.mark.parametrize("mutate", [
+    lambda q: q["fields"].insert(5, {"id": "age_eligible", "phase": "compatibilidade", "required": True})
+              or q["fields"].insert(5, {"id": "student_age", "phase": "compatibilidade", "required": True}),
+    lambda q: q["known"].append({"id": "beneficiary", "value": "self", "source": "verified"}),
+    lambda q: q["known"].append({"id": "student_name", "value": "Ana", "source": "customer"}),  # inaplicável
+    lambda q: q.update(fit="maybe"),
+    lambda q: q.update(revision="r 7"),
+    lambda q: q["phases"].reverse(),
+])
+def test_v1_request_policy_shape_rejects(mutate):
+    data = payload()
+    mutate(data["qualification"])
+    with pytest.raises(ValidationError):
+        ReasonRequest.model_validate(data)
+
+
+def test_v1_confirmed_commercial_fact_cannot_also_be_asked():
+    data = known_self("Oi", [GOAL])
+    data["qualification"]["asked"] = ["goal"]
+    with pytest.raises(ValidationError):
+        ReasonRequest.model_validate(data)
