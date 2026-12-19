@@ -967,7 +967,7 @@ def test_llm_v1_hesitation_after_suggestion_is_not_intent(repetition):
 def test_llm_v1_writer_schedule_is_not_student_schedule(repetition):
     out = real_turn(payload("É para minha filha. Eu trabalho de dia."))
     assert "schedule_preference" not in {f["kind"] for f in out["state_update"]["set"]}
-    assert out["qualification_update"]["target"] in {"schedule_preference", None}
+    assert "schedule_preference" not in {c["id"] for c in out["qualification_update"]["changes"]}
 
 
 @real_model
