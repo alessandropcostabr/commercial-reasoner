@@ -34,9 +34,13 @@ STUDENT_FIELDS = frozenset({"student_name", "student_age", "age_eligible", "goal
 # ponytail: subject markers, not a parser. They only reject (fail closed); widen them when
 # a real transcript shows a missed subject. A relative named as a complement
 # ("babá de uma criança") is not a subject: only pronouns or a clause-initial relative are.
-_FIRST_PERSON = re.compile(r"\b(?:eu|me chamo|meu nome|tenho|posso|sou|quero|prefiro|consigo|moro)\b")
+# "trabalho"/"estudo" are also nouns, so they only mark the speaker at a clause start.
+_CLAUSE = r"(?:^|[.;!?,]\s*)"
+_FIRST_PERSON = re.compile(
+    r"\b(?:eu|me chamo|meu nome|tenho|posso|sou|quero|prefiro|consigo|moro)\b"
+    rf"|{_CLAUSE}(?:(?:so|ja|agora|hoje|tambem)\s+)?(?:trabalho|estudo)\b")
 _THIRD_PERSON = re.compile(
-    r"\b(?:ela|ele)\b|(?:^|[.;!?,]\s*)(?:(?:a|o|minha|meu)\s+)?"
+    rf"\b(?:ela|ele)\b|{_CLAUSE}(?:(?:a|o)\s+)?(?:(?:minha|meu)\s+)?"
     r"(?:filh[oa]|net[oa]|sobrinh[oa]|entead[oa]|esposa|marido|irma|irmao|alun[oa])\b")
 
 

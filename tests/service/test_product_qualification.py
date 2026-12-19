@@ -972,3 +972,16 @@ def test_v1_third_person_subject_is_not_the_contacts_own_goal(quote):
     out = call(known_self(quote), facts=[{"kind": "goal", "value": "trabalhar em clínica",
                                            "source": "customer", "quote": quote}])
     assert out["state_update"]["set"] == []
+
+
+@pytest.mark.parametrize("quote,beneficiary,accepted", [
+    ("Trabalho de dia.", "other", False),  # verbo com sujeito oculto no início da oração
+    ("Estudo de manhã.", "other", False),
+    ("Só trabalho de dia.", "other", False),
+    ("O trabalho dela é de dia.", "other", True),  # substantivo, não verbo
+    ("A minha filha quer trabalhar em uma clínica.", "self", False),
+    ("O meu filho só pode à noite.", "self", False),
+])
+def test_v1_subject_markers_edge_cases_review_p2(quote, beneficiary, accepted):
+    from commercial_reasoner.service.product_qualification import misattributed
+    assert misattributed("schedule_preference", quote, beneficiary) is not accepted
