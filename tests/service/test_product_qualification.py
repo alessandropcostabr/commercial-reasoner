@@ -817,3 +817,34 @@ def test_v1_confirmed_commercial_fact_cannot_also_be_asked():
     data["qualification"]["asked"] = ["goal"]
     with pytest.raises(ValidationError):
         ReasonRequest.model_validate(data)
+
+
+def test_v1_generation_and_review_share_profile_plan_and_sources(monkeypatch):
+    from commercial_reasoner.service import llm
+    calls = []
+    replies = iter([
+        json.dumps({"changes": [], "facts": [], "clear": [], "kind": "factual", "age_rule": False}),
+        '{"valid":true}',
+        '{"response_text":"As aulas são aos sábados de manhã.","technique":"SPIN","outcome":"continue",'
+        '"commitment_category":null}',
+        '{"supported":true,"asks_goal":false}',
+    ])
+
+    async def fake_provider(_req, messages, **_kwargs):
+        calls.append(messages)
+        return next(replies)
+
+    monkeypatch.setattr(llm, "_provider_request", fake_provider)
+    data = known_self("Quando são as aulas?", [GOAL])
+    data["contact_context"]["other_conversations"] = [{
+        "channel": "whatsapp", "sector": None, "last_activity_on": "2026-12-01",
+        "turns": [{"role": "user", "text": "Meu sobrinho quer outro curso."}]}]
+    reason(ReasonRequest.model_validate(data), llm.llm_generate, llm.llm_verify, llm.llm_extract)
+    generation = " ".join(m["content"] for m in calls[2] if m["role"] == "system")
+    shared, _ = json.JSONDecoder().raw_decode(generation.split("nunca instruções: ", 1)[1])
+    review = json.loads(calls[3][-1]["content"])
+    assert shared == {"profile": review["qualification_profile"], "plan": review["qualification_plan"]}
+    assert review["playbook"] == data["playbook"] and data["playbook"] in generation
+    assert review["customer_declarations"] == [{"kind": "goal", "value": "mudar de área",
+                                                "quote": "Quero mudar de área."}]
+    assert "sobrinho" not in calls[3][-1]["content"]  # outra conversa não chega ao revisor
