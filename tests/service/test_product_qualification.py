@@ -1,0 +1,1280 @@
+"""Qualification v1 contract and controlled multi-turn decisions, no provider calls."""
+import copy
+import json
+import re
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+from commercial_reasoner.service.contract import ReasonRequest, serialize
+from commercial_reasoner.service.product_qualification import (
+    Change, QualificationUpdate, TurnProposal, decide, project,
+)
+from commercial_reasoner.service.reasoning import reason, GeneratedTurn, ReplyReview
+
+FIXTURE = json.loads((Path(__file__).parents[1] / "fixtures/qualification-v1.json").read_text())
+
+
+def payload(message=None):
+    data = copy.deepcopy(FIXTURE["request"])
+    if message is not None:
+        data["message"] = message
+    return data
+
+
+def run(data, changes=(), facts=(), *, kind="discovery", draft="Entendi.", age_rule=False,
+        clear=(), supported=True, pending=None):
+    request = ReasonRequest.model_validate(data)
+
+    def extract(req):
+        req._qualification_proposal = TurnProposal(
+            changes=list(changes), kind=kind, age_rule=age_rule, clear=list(clear))
+        return list(facts)
+
+    def generate(req):
+        return GeneratedTurn(response_text=draft, **({"pending_topic": pending} if pending else {}))
+
+    return json.loads(serialize(reason(request, generate, lambda *_: ReplyReview(supported, False), extract)))
+
+
+def test_shared_fixture():
+    data = payload()
+    out = run(data, FIXTURE["expected_update"]["changes"], [
+        {"kind": "goal", "value": "trabalhar em uma oficina", "source": "customer",
+         "quote": "Ela quer trabalhar em uma oficina."},
+    ])
+    assert out["qualification_update"] == FIXTURE["expected_update"]
+    assert out["state_update"]["set"][0]["kind"] == "goal"
+    assert out["response_text"].count("?") == 1
+    assert "pessoa que vai estudar" in out["response_text"]
+    assert out["stage"] == data["stage"]
+
+
+@pytest.mark.parametrize("mutate", [
+    lambda d: d.update(qualification=None),
+    lambda d: d["qualification"].update(version=True),
+    lambda d: d["qualification"].update(version=2),
+    lambda d: d["qualification"].update(focus="contact_name"),
+    lambda d: d["qualification"].pop("focus"),
+    lambda d: d["qualification"]["fields"][1].update(when=None),
+    lambda d: d["qualification"]["fields"][1].update(when={"field": "contact_name", "equals": "self"}),
+    lambda d: d["qualification"]["fields"][1].update(required="true"),
+    lambda d: d["qualification"]["fields"][1].update(id="age_eligible", required=False),
+    lambda d: d["qualification"]["fields"][1].update(phase="entrada"),
+    lambda d: d["qualification"]["known"].append({"id":"contact_name","value":"Outra","source":"customer"}),
+    lambda d: d["qualification"]["asked"].append("contact_name"),
+    lambda d: d["qualification"]["declined"].append("beneficiary"),
+    lambda d: d["qualification"].update(extra="x"),
+    lambda d: d.pop("history"),
+    lambda d: d.pop("playbook"),
+    lambda d: d.update(contact_context=None),
+    lambda d: d.update(history=[{"role":"user","text":"x"}] * 7),
+    lambda d: d["commercial_state"]["interest"].update(course=" "),
+])
+def test_request_shape(mutate):
+    data = payload()
+    mutate(data)
+    with pytest.raises(ValidationError):
+        ReasonRequest.model_validate(data)
+
+
+@pytest.mark.parametrize("change", [
+    {"id":"contact_name","op":"set","value":" ","quote":"x"},
+    {"id":"beneficiary","op":"set","value":"self","quote":" "},
+    {"id":"student_age","op":"set","value":True,"quote":"x"},
+    {"id":"age_eligible","op":"set","value":1,"quote":"x"},
+    {"id":"intent","op":"clear","value":None,"quote":"x"},
+    {"id":"goal","op":"set","value":"x","quote":"x"},
+])
+def test_change_shape(change):
+    with pytest.raises(ValidationError):
+        Change.model_validate(change)
+
+
+def minimal(message):
+    data = payload(message)
+    q = data["qualification"]
+    q.update(
+        phases=[q["phases"][0], q["phases"][1], *q["phases"][-2:]],
+        fields=[q["fields"][0], {**q["fields"][-1], "phase": "identificar"}],
+        known=[], asked=[], focus=None, declined=[], fit="pass",
+    )
+    return data
+
+
+def test_minimal_policy_reaches_closer_same_turn():
+    out = run(minimal("É para mim e quero avançar."), [
+        {"id":"beneficiary","op":"set","value":"self","quote":"É para mim"},
+        {"id":"intent","op":"set","value":"advance","quote":"quero avançar"},
+    ], [{"kind":"goal","source":"customer","value":"avançar","quote":"quero avançar"}])
+    assert out["qualification_update"]["action"] == "offer"
+    assert out["qualification_update"]["phase"] == "proposta"
+    assert out["state_update"] == {"set": [], "clear": []}
+    assert out["response_text"].count("?") == 1
+
+
+def test_research_is_not_closer():
+    data = minimal("É para mim. Só estou pesquisando.")
+    out = run(data, [
+        {"id":"beneficiary","op":"set","value":"self","quote":"É para mim."},
+        {"id":"intent","op":"set","value":"research","quote":"Só estou pesquisando."},
+    ])
+    assert out["qualification_update"]["action"] == "pause"
+    assert out["qualification_update"]["phase"] == "identificar"
+    assert "?" not in out["response_text"]
+
+
+def test_direct_question_with_focus_and_knowledge():
+    data = payload("Quanto tempo dura o curso?")
+    data["knowledge"] = [{"id":"9001","revision":"2026-12-01T12:00:00.000000Z",
+                          "question":"Quanto tempo dura o curso?", "answer":"Dura 16 semanas."}]
+    out = run(data, kind="factual", draft="Dura 16 semanas.")
+    assert out["qualification_update"]["action"] == "answer"
+    assert out["qualification_update"]["target"] is None
+    assert out["qualification_update"]["changes"] == []
+
+
+def test_focus_blocks_another_question():
+    out = run(payload("Entendi."))
+    assert out["qualification_update"]["action"] == "answer"
+    assert "?" not in out["response_text"]
+
+
+def test_rejected_draft_uses_hold_not_question_and_keeps_independent_evidence():
+    out = run(payload(), FIXTURE["expected_update"]["changes"], supported=False)
+    assert out["qualification_update"]["action"] == "hold"
+    assert out["qualification_update"]["changes"] == FIXTURE["expected_update"]["changes"]
+    assert "?" not in out["response_text"]
+    assert "equipe" not in out["response_text"]
+
+
+def test_unverified_quote_is_discarded():
+    out = run(payload("Olá"), FIXTURE["expected_update"]["changes"])
+    assert out["qualification_update"]["action"] == "hold"
+    assert out["qualification_update"]["changes"] == []
+
+
+def test_direct_human_request_is_handoff_without_receipt_claim():
+    data = payload("Quero falar com uma pessoa.")
+    out = run(data)
+    assert out["outcome"] == "escalate"
+    assert out["qualification_update"]["action"] == "handoff"
+    assert out["qualification_update"]["phase"] == "passagem"
+    assert "encaminhei" not in out["response_text"].lower()
+
+
+def test_missing_source_holds_and_preserves_topic():
+    out = run(payload("Qual a duração do curso?"), kind="factual", draft="", pending="duração")
+    assert out["qualification_update"]["action"] == "hold"
+    assert out["pending"]["topic"] == "duração"
+    assert "?" not in out["response_text"]
+
+
+def test_recommendation_targets_schedule_not_earliest_missing_name():
+    data = payload("Qual turma combina comigo?")
+    data["qualification"].update(known=[{"id":"beneficiary","value":"self","source":"customer"}],
+                                 asked=[], focus=None)
+    out = run(data, kind="recommendation")
+    assert out["qualification_update"]["phase"] == "identificar"
+    assert out["qualification_update"]["target"] == "schedule_preference"
+
+
+def test_old_scope_never_enters_generation_after_beneficiary_conflict():
+    data = payload("Agora é para mim.")
+    data["qualification"].update(known=[{"id":"beneficiary","value":"other","source":"customer"}],
+                                 asked=[], focus=None)
+    out = run(data, [{"id":"beneficiary","op":"set","value":"self","quote":"é para mim."}])
+    assert out["qualification_update"]["action"] == "clarify"
+    assert out["qualification_update"]["changes"] == []
+    assert out["state_update"] == {"set": [], "clear": []}
+
+
+def test_age_false_counts_but_blocks_offer():
+    data = minimal("Tenho 14 anos.")
+    q = data["qualification"]
+    q["fields"].insert(1, {"id":"age_eligible","phase":"identificar","required":True})
+    q.update(known=[{"id":"beneficiary","value":"self","source":"customer"},
+                    {"id":"intent","value":"advance","source":"customer"}], fit="unknown")
+    out = run(data, [{"id":"age_eligible","op":"set","value":False,"quote":"Tenho 14 anos."}], age_rule=True)
+    assert out["qualification_update"]["action"] == "hold"
+    assert out["qualification_update"]["changes"][0]["value"] is False
+
+
+def test_decline_preserves_missing_and_blocks_repetition():
+    data = minimal("Prefiro não dizer.")
+    data["qualification"].update(asked=["beneficiary"], focus="beneficiary")
+    out = run(data, [{"id":"beneficiary","op":"decline","quote":"Prefiro não dizer."}])
+    assert out["qualification_update"]["action"] == "pause"
+    assert "value" not in out["qualification_update"]["changes"][0]
+
+
+def test_projection_counts_unique_evidence_and_invalidates_fit_on_schedule_change():
+    request = ReasonRequest.model_validate(payload())
+    q = request.qualification
+    p = project(q)
+    assert (p.covered, p.total) == (1, 5)
+    assert p.focus == "beneficiary"
+    assert decide(q, p, discovery=True).action == "answer"
+    after = project(q, changes=[Change.model_validate(FIXTURE["expected_update"]["changes"][0])])
+    assert (after.covered, after.total) == (2, 5)
+    assert after.focus is None
+    assert after.fit == "unknown"
+
+
+def test_callback_absent_in_legacy_and_present_in_stub_v1():
+    data = payload()
+    assert "qualification_update" in json.loads(serialize(reason(ReasonRequest.model_validate(data))))
+    del data["qualification"]
+    assert "qualification_update" not in json.loads(serialize(reason(ReasonRequest.model_validate(data))))
+
+
+@pytest.mark.parametrize("field,value", [("version", True), ("action", "ask"), ("target", "intent")])
+def test_invalid_update(field, value):
+    data = {**FIXTURE["expected_update"], "action":"hold", "target":None, field:value}
+    with pytest.raises(ValidationError):
+        QualificationUpdate.model_validate(data)
+
+
+def test_age_rule_and_bare_yes_are_not_guessed():
+    data = minimal("Sim")
+    data["qualification"].update(asked=["beneficiary"], focus="beneficiary")
+    out = run(data, kind="discovery")
+    assert out["qualification_update"]["action"] == "hold"
+    assert out["qualification_update"]["changes"] == []
+
+
+def test_real_http_path_rejects_duplicate_and_null_before_work(monkeypatch):
+    import importlib
+    from fastapi.testclient import TestClient
+    from commercial_reasoner.service.contract import sign
+
+    module = importlib.import_module("commercial_reasoner.service.app")
+    monkeypatch.setenv("LATE_WEBHOOK_SECRET", "callback-secret")
+    monkeypatch.setenv("LATE_ENGINE_INGRESS_SECRET", "ingress-secret")
+    called = []
+
+    async def deliver(raw, signature):
+        called.append(json.loads(raw))
+        assert sign(raw, "callback-secret") == signature
+
+    monkeypatch.setattr(module, "_deliver", deliver)
+    client = TestClient(module.app)
+
+    def post(raw):
+        return client.post("/reason", content=raw, headers={"Webhook-Signature": sign(raw, "ingress-secret")})
+
+    raw = json.dumps(payload(), ensure_ascii=False, separators=(",", ":")).encode()
+    repeated = raw.replace(b'"scope":"s1"', b'"scope":"s1","scope":"s2"')
+    assert post(repeated).status_code == 422
+    assert post(json.dumps({**payload(), "qualification":None}).encode()).status_code == 422
+    assert not called
+    assert post(raw).status_code == 202
+    assert called[0]["qualification_update"]["scope"] == "s1"
+    assert called[0]["qualification_update"]["action"] == "hold"
+
+    def fail(*_):
+        raise RuntimeError("fake provider exception")
+
+    monkeypatch.setattr(module.reasoning, "reason", fail)
+    assert post(raw).status_code == 202
+    assert called[-1]["qualification_update"]["action"] == "hold"
+    assert called[-1]["state_update"] == {"set": [], "clear": []}
+
+
+def test_llm_path_shares_verified_projection_with_generation_and_review(monkeypatch):
+    from commercial_reasoner.service import llm
+    calls = []
+    proposal = {
+        "changes": FIXTURE["expected_update"]["changes"],
+        "facts": [{"kind":"goal","source":"customer","value":"trabalhar em uma oficina",
+                   "quote":"Ela quer trabalhar em uma oficina."}],
+        "clear": [], "kind":"discovery", "age_rule":False,
+    }
+    replies = iter([
+        json.dumps(proposal), '{"valid":true}',
+        '{"response_text":"Entendi, Lia.","technique":"SPIN","outcome":"continue","commitment_category":null}',
+        '{"supported":true,"asks_goal":false}',
+    ])
+
+    async def fake_provider(_req, messages, **_kwargs):
+        calls.append(messages)
+        return next(replies)
+
+    monkeypatch.setattr(llm, "_provider_request", fake_provider)
+    req = ReasonRequest.model_validate(payload())
+    output = json.loads(serialize(reason(req, llm.llm_generate, llm.llm_verify, llm.llm_extract)))
+    assert output["qualification_update"] == FIXTURE["expected_update"]
+    assert len(calls) == 4
+    assert "schedule_preference" in calls[2][0]["content"]
+    review_data = json.loads(calls[3][-1]["content"])
+    assert review_data["qualification_profile"]["confirmed"]["goal"] == "trabalhar em uma oficina"
+    assert review_data["qualification_plan"]["target"] == "schedule_preference"
+    assert review_data["draft"] == output["response_text"]
+
+
+def test_extension_utf8_budget_and_no_truncation():
+    data = copy.deepcopy(FIXTURE["expected_update"])
+    data["changes"] = [
+        {"id": field, "op": "decline", "quote": "😀" * 300}
+        for field in ("beneficiary", "contact_name", "student_name", "age_eligible",
+                      "student_age", "payer", "intent", "goal", "experience")
+    ]
+    with pytest.raises(ValidationError, match="8 KiB"):
+        QualificationUpdate.model_validate(data)
+    data["changes"] = data["changes"][:1]
+    assert QualificationUpdate.model_validate(data).changes[0].quote == "😀" * 300
+
+
+NIGHT = {"kind": "schedule_preference", "value": "à noite", "source": "customer",
+         "evidence": {"where": "current_conversation", "quote": "À noite.", "on": "2026-12-18"}}
+SATURDAY = {**NIGHT, "value": "sábado de manhã",
+            "evidence": {**NIGHT["evidence"], "quote": "Agora só posso sábado de manhã."}}
+
+
+def age_data(age_field="student_age", age=14, *, fit="fail", schedule=NIGHT, revision="r7",
+             beneficiary=True, message="Agora ela só pode sábado de manhã."):
+    """Common fixture policy plus one published age requirement; contact name absent."""
+    data = payload(message)
+    q = data["qualification"]
+    q["fields"].insert(5, {"id": age_field, "phase": "compatibilidade", "required": True})
+    known = [{"id": "beneficiary", "value": "other", "source": "customer"}] if beneficiary else []
+    if age is not None:
+        known.append({"id": age_field, "value": age, "source": "customer"})
+    q.update(known=known, asked=[], focus=None, fit=fit, revision=revision)
+    data["commercial_state"]["facts"] = [schedule] if schedule else []
+    return data
+
+
+def age_profile(*args, **kwargs):
+    return ReasonRequest.model_validate(age_data(*args, **kwargs))
+
+
+def turn(request, changes=(), facts=None, touched=()):
+    """Project as reasoning does: verified changes, current facts and changed kinds."""
+    q = request.qualification
+    facts = request.commercial_state.facts if facts is None else facts
+    p = project(q, facts, [Change.model_validate(c) for c in changes], changed_kinds=touched)
+    return p, decide(q, p, discovery=True)
+
+
+def fact(data):
+    return ReasonRequest.model_validate({**payload(), "commercial_state": {
+        "interest": {"course": "x"}, "facts": [data]}}).commercial_state.facts[0]
+
+
+@pytest.mark.parametrize("age_field,age", [("student_age", 14), ("age_eligible", False)])
+def test_schedule_correction_keeps_independent_age_impediment_review_p2(age_field, age):
+    # Review P2 (#43): only the schedule changed; the age verdict did not.
+    request = age_profile(age_field, age)
+    p, plan = turn(request, facts=[fact(SATURDAY)], touched={"schedule_preference"})
+    assert p.fit == "fail"
+    assert "contact_name" in p.eligible
+    assert (plan.action, plan.target, plan.phase) == ("hold", None, "identificar")
+
+
+def test_age_correction_keeps_independent_schedule_impediment_review_p2():
+    request = age_profile(age=14)
+    change = {"id": "student_age", "op": "set", "value": 19, "quote": "Ela tem 19 anos."}
+    p, plan = turn(request, [change])
+    assert (p.fit, plan.action, plan.target) == ("fail", "hold", None)
+
+
+@pytest.mark.parametrize("changes,schedule,facts,touched", [
+    # Real correction of the only proven impediment, in each direction.
+    ([{"id": "student_age", "op": "set", "value": 19, "quote": "Ela tem 19 anos."}], None, [], ()),
+    ([], NIGHT, [SATURDAY], {"schedule_preference"}),
+    # Clearing the age evidence leaves nothing that proves a fail.
+    ([{"id": "student_age", "op": "clear", "quote": "Errei a idade."}], None, [], ()),
+    # A new beneficiary invalidates every dimension tied to the student.
+    ([{"id": "beneficiary", "op": "set", "value": "other", "quote": "É para minha filha."}],
+     NIGHT, [NIGHT], ()),
+])
+def test_correcting_the_only_impediment_invalidates_fit_and_allows_one_question(
+        changes, schedule, facts, touched):
+    age = None if (schedule and not changes) else 14
+    request = age_profile(age=age, schedule=schedule,
+                          beneficiary=not changes or changes[0]["id"] != "beneficiary")
+    p, plan = turn(request, changes, [fact(f) for f in facts], set(touched))
+    assert p.fit == "unknown"
+    assert (plan.action, plan.target) == ("ask", "contact_name")
+
+
+@pytest.mark.parametrize("fit,revision", [("unknown", "r7"), ("unknown", "r8"), ("pass", "r8")])
+def test_age_without_published_rule_or_after_offer_revision_is_never_inferred_as_fail(fit, revision):
+    # No global minimum in the engine: a declared age alone never proves an impediment.
+    request = age_profile(age=14, fit=fit, revision=revision)
+    p, plan = turn(request)
+    assert (p.fit, plan.action, plan.target) == (fit, "ask", "contact_name")
+    p, plan = turn(request, facts=[fact(SATURDAY)], touched={"schedule_preference"})
+    assert (p.fit, plan.action, plan.target) == ("unknown", "ask", "contact_name")
+
+
+def test_reason_holds_without_question_after_schedule_correction_with_age_impediment():
+    out = run(age_data(age=14), facts=[{"kind": "schedule_preference", "value": "sábado de manhã",
+                            "source": "customer", "quote": "Agora ela só pode sábado de manhã."}])
+    update = out["qualification_update"]
+    assert (update["action"], update["target"], update["changes"]) == ("hold", None, [])
+    assert "?" not in out["response_text"]
+    assert out["state_update"]["set"][0]["value"] == "sábado de manhã"
+
+
+# Anexos A/B/C também valem no caminho v1.
+CHOICE = {"kind": "class_choice", "value": "turma de sábado de manhã", "source": "customer",
+          "evidence": {"where": "current_conversation", "quote": "Escolho a de sábado de manhã.",
+                       "on": "2026-12-18"}}
+RETRACTION = "Calma, eu ainda não escolhi nenhuma turma."
+
+
+def known_self(message, facts=(), **extra):
+    data = payload(message)
+    data["qualification"].update(
+        known=[*data["qualification"]["known"], {"id": "beneficiary", "value": "self", "source": "customer"}],
+        asked=[], focus=None)
+    data["commercial_state"]["facts"] = list(facts)
+    data.update(extra)
+    return data
+
+
+@pytest.mark.parametrize("message,accepted", [
+    ("Escolho a turma de sábado de manhã.", True),
+    ("Escolhi a turma de quarta.", False),  # valor diverge da turma aceita
+    ("Só posso estudar no sábado de manhã.", False),  # disponibilidade não é escolha
+])
+def test_v1_choice_requires_acceptance_annex_b(message, accepted):
+    data = known_self(message, history=[{"role": "bot", "text": "Recomendo a turma de sábado de manhã."}])
+    value = "turma de sábado de manhã"
+    out = run(data, facts=[{"kind": "class_choice", "value": value, "source": "customer",
+                            "quote": message}], kind="factual")
+    assert [f["value"] for f in out["state_update"]["set"]] == ([value] if accepted else [])
+
+
+@pytest.mark.parametrize("clear", [[], ["class_choice"]])
+def test_v1_explicit_retraction_clears_only_the_choice_annex_c(clear):
+    out = run(known_self(RETRACTION, [NIGHT, CHOICE]), kind="factual", clear=clear)
+    assert out["state_update"] == {"set": [], "clear": ["class_choice"]}
+    assert out["qualification_update"]["action"] == "answer"
+
+
+def test_v1_choice_clear_without_retraction_in_message_is_rejected_annex_c():
+    out = run(known_self("Qual turma combina comigo?", [NIGHT, CHOICE]), kind="recommendation",
+              clear=["class_choice"])
+    assert out["state_update"] == {"set": [], "clear": []}
+    assert out["qualification_update"]["action"] == "hold"
+
+
+DURATION = "Quanto tempo dura o curso?"
+
+
+def test_v1_missing_duration_after_two_vetoes_is_a_pending_without_promise_annex_a():
+    out = run(known_self(DURATION, playbook="", knowledge=[]), kind="factual", supported=False)
+    assert out["pending"] == {"topic": DURATION.rstrip("?"), "reason": "missing_source"}
+    assert out["response_text"] == "Ainda não tenho a duração confirmada para este curso."
+    assert (out["qualification_update"]["action"], out["outcome"]) == ("hold", "continue")
+
+
+@pytest.mark.parametrize("playbook,knowledge", [
+    ("O curso dura 16 semanas.", []),  # indício na fonte: dois vetos não provam a falta
+    ("", None),  # sem consulta à base, nada comprova a lacuna
+])
+def test_v1_two_vetoes_do_not_prove_a_missing_duration_annex_a(playbook, knowledge):
+    extra = {"playbook": playbook, **({"knowledge": knowledge} if knowledge is not None else {})}
+    out = run(known_self(DURATION, **extra), kind="factual", supported=False)
+    assert out["pending"] is None
+    assert "?" not in out["response_text"]
+
+
+def test_v1_generator_topic_on_duration_with_source_hint_is_not_a_pending_annex_a():
+    out = run(known_self(DURATION, playbook="O curso dura 16 semanas.", knowledge=[]),
+              kind="factual", draft="", pending="duração do curso")
+    assert out["pending"] is None
+    assert out["qualification_update"]["action"] == "hold"
+
+
+def test_v1_best_class_uses_schedule_comparison_in_generation_and_review(monkeypatch):
+    from commercial_reasoner.service import llm
+    calls = []
+    replies = iter([
+        json.dumps({"changes": [], "facts": [], "clear": [], "kind": "recommendation", "age_rule": False}),
+        '{"valid":true}',
+        '{"response_text":"A turma de sábado de manhã combina com sua rotina.","technique":"SPIN",'
+        '"outcome":"continue","commitment_category":null}',
+        '{"supported":true,"asks_goal":false}',
+    ])
+
+    async def fake_provider(_req, messages, **_kwargs):
+        calls.append(messages)
+        return next(replies)
+
+    monkeypatch.setattr(llm, "_provider_request", fake_provider)
+    data = known_self("Qual turma combina comigo agora?", [SATURDAY])
+    out = json.loads(serialize(reason(ReasonRequest.model_validate(data),
+                                      llm.llm_generate, llm.llm_verify, llm.llm_extract)))
+    assert len(calls) == 4
+    assert "horários do playbook" in " ".join(m["content"] for m in calls[2] if m["role"] == "system")
+    assert "indicação de horário" in calls[3][0]["content"]
+    assert out["state_update"] == {"set": [], "clear": []}  # recomendação não é escolha
+    assert out["qualification_update"]["target"] != "schedule_preference"
+
+
+@pytest.mark.parametrize("review", [ReplyReview(False, False), None])
+def test_v1_close_survives_a_rejected_or_unreviewed_draft_review_p2(review):
+    from commercial_reasoner.service.contract import Outcome
+    request = ReasonRequest.model_validate(known_self("Obrigado, era só isso."))
+    out = json.loads(serialize(reason(
+        request, lambda _req: GeneratedTurn(response_text="Até logo, Lia!", outcome=Outcome.CLOSE),
+        lambda *_: review, lambda req: setattr(req, "_qualification_proposal", TurnProposal(
+            changes=[], clear=[], kind="factual", age_rule=False)) or [])))
+    assert out["outcome"] == "close"
+    assert (out["qualification_update"]["action"], out["qualification_update"]["target"]) == ("answer", None)
+    assert "Até logo" not in out["response_text"] and "?" not in out["response_text"]
+
+
+# --- Matriz 6.2 (C3): guardas determinísticas com provedor falso -----------------
+GOAL = {"kind": "goal", "value": "mudar de área", "source": "customer",
+        "evidence": {"where": "current_conversation", "quote": "Quero mudar de área.", "on": "2026-12-18"}}
+INVITE = "Quer receber os valores?"
+
+
+def full(message, intent="research", facts=(GOAL, NIGHT), **extra):
+    """Ficha 5/5 da política comum: nome verificado, para si, objetivo, horário e intenção."""
+    data = known_self(message, facts, **extra)
+    if intent:
+        data["qualification"]["known"].append({"id": "intent", "value": intent, "source": "customer"})
+    data["qualification"]["fit"] = "pass"
+    return data
+
+
+def call(data, *, changes=(), facts=(), kind="factual", draft="Entendi.", pending=None,
+         generate=None, review=True):
+    request = ReasonRequest.model_validate(data)
+
+    def extract(req):
+        req._qualification_proposal = TurnProposal(changes=list(changes), clear=[], kind=kind, age_rule=False)
+        return list(facts)
+
+    def default(_req):
+        return GeneratedTurn(response_text=draft, **({"pending_topic": pending} if pending else {}))
+
+    return json.loads(serialize(reason(request, generate or default,
+                                       lambda *_: ReplyReview(review, False), extract)))
+
+
+def _no_generation(_req):
+    pytest.fail("a consulta da própria decisão dispensa geração e revisão")
+
+
+def test_v1_choice_status_without_choice_is_deterministic_annex_c():
+    out = call(known_self("Eu já escolhi alguma turma?", [NIGHT]), generate=_no_generation)
+    assert out["response_text"] == "Não tenho registro de uma turma escolhida por você."
+    update = out["qualification_update"]
+    assert (update["action"], update["target"], update["changes"]) == ("answer", None, [])
+    assert out["state_update"] == {"set": [], "clear": []}
+
+
+def test_v1_choice_status_with_a_choice_is_answered_from_the_state():
+    out = call(known_self("Eu já escolhi alguma turma?", [NIGHT, CHOICE]), draft="Sim, a de sábado.")
+    assert out["response_text"] == "Sim, a de sábado."
+
+
+def test_v1_retraction_and_research_reply_without_generation_annex_c():
+    message = RETRACTION + " Estou apenas pesquisando."
+    out = call(known_self(message, [NIGHT, CHOICE]), generate=_no_generation,
+               changes=[{"id": "intent", "op": "set", "value": "research", "quote": "Estou apenas pesquisando."}])
+    assert out["response_text"] == "Entendi. Você ainda não escolheu uma turma."
+    assert out["state_update"] == {"set": [], "clear": ["class_choice"]}
+    assert out["qualification_update"]["action"] == "pause"
+
+
+@pytest.mark.parametrize("reply", ["Pode ser.", "Ok", "Talvez", "Acho que sim.", "Uhum"])
+def test_v1_ambiguous_reply_never_confirms_a_field(reply):
+    data = known_self(reply)
+    data["qualification"].update(asked=["intent"], focus="intent")
+    out = call(data, changes=[{"id": "intent", "op": "set", "value": "advance", "quote": reply}],
+               facts=[{"kind": "goal", "value": "x", "source": "customer", "quote": reply}], kind="discovery")
+    assert out["qualification_update"]["changes"] == []
+    assert out["qualification_update"]["action"] == "hold"
+    assert out["state_update"] == {"set": [], "clear": []}
+
+
+@pytest.mark.parametrize("reply", ["Sim", "Pode ser."])
+@pytest.mark.parametrize("adjacent,action", [(True, "answer"), (False, "hold")])
+def test_v1_affirmative_only_authorizes_information_after_a_delivered_invite_j6(reply, adjacent, action):
+    history = [{"role": "bot", "text": INVITE}] if adjacent else [
+        {"role": "bot", "text": INVITE}, {"role": "user", "text": "Antes, onde fica a escola?"}]
+    out = call(known_self(reply, history=history))
+    assert out["qualification_update"]["action"] == action
+    assert out["qualification_update"]["changes"] == []
+
+
+def test_v1_correction_replaces_and_retraction_reopens_without_restoring():
+    replaced = call(full("Na verdade quero avançar agora.", intent="research"),
+                    changes=[{"id": "intent", "op": "set", "value": "advance", "quote": "quero avançar agora"}],
+                    kind="discovery")
+    assert replaced["qualification_update"]["changes"][0]["value"] == "advance"
+    assert replaced["qualification_update"]["action"] == "offer"
+
+    data = full("Ainda não sei meu objetivo.")
+    request = ReasonRequest.model_validate(data)
+    q = request.qualification
+    before = project(q, request.commercial_state.facts)
+    after = project(q, [NIGHT_FACT for NIGHT_FACT in request.commercial_state.facts if NIGHT_FACT.kind != "goal"],
+                    changed_kinds={"goal"})
+    assert (before.covered, after.covered) == (5, 4)
+    assert "goal" in after.missing and "goal" not in after.confirmed
+
+
+def test_v1_decline_blocks_until_explicit_reopen():
+    data = known_self("Pode perguntar meu objetivo de novo.")
+    data["qualification"]["declined"] = ["goal"]
+    paused = call({**copy.deepcopy(data), "message": "Quanto custa?"}, kind="discovery")
+    assert paused["qualification_update"]["action"] == "pause"
+    reopened = call(data, changes=[{"id": "goal", "op": "reopen", "quote": "Pode perguntar meu objetivo de novo."}],
+                    kind="discovery")
+    assert (reopened["qualification_update"]["action"], reopened["qualification_update"]["target"]) == ("ask", "goal")
+
+
+@pytest.mark.parametrize("quote,kind,accepted", [
+    ("Ela quer trabalhar em uma clínica.", "goal", True),
+    ("Quero trabalhar em uma clínica.", "goal", False),  # objetivo da mãe, não da filha
+    ("Ela só pode estudar à noite.", "schedule_preference", True),
+    ("Eu trabalho de dia e só posso à noite.", "schedule_preference", False),  # escala da mãe
+])
+def test_v1_student_facts_need_the_student_as_subject(quote, kind, accepted):
+    message = "É para minha filha. " + quote
+    out = call(payload(message), changes=FIXTURE["expected_update"]["changes"],
+               facts=[{"kind": kind, "value": "x clínica noite", "source": "customer", "quote": quote}],
+               kind="discovery")
+    assert [f["kind"] for f in out["state_update"]["set"]] == ([kind] if accepted else [])
+    assert out["qualification_update"]["changes"] == FIXTURE["expected_update"]["changes"]
+
+
+@pytest.mark.parametrize("message,change,accepted", [
+    ("Ela tem 17 anos.", {"id": "student_age", "op": "set", "value": 17}, True),
+    ("Eu tenho 40 anos.", {"id": "student_age", "op": "set", "value": 40}, False),
+    ("Minha filha se chama Ana.", {"id": "contact_name", "op": "set", "value": "Ana"}, False),
+    ("Me chamo Lia.", {"id": "contact_name", "op": "set", "value": "Lia"}, True),
+])
+def test_v1_contact_and_student_authorship(message, change, accepted):
+    data = age_data(age=None, fit="unknown", schedule=None, message=message)
+    change = {**change, "quote": message}
+    out = call(data, changes=[change], kind="discovery")
+    assert out["qualification_update"]["changes"] == ([change] if accepted else [])
+
+
+def test_v1_bot_text_and_recommendation_never_become_customer_declarations():
+    data = known_self("Prefiro estudar no sábado.",
+                      history=[{"role": "bot", "text": "Recomendo a turma de quarta à noite."}])
+    out = call(data, facts=[
+        {"kind": "schedule_preference", "value": "quarta à noite", "source": "customer",
+         "quote": "Recomendo a turma de quarta à noite."},
+        {"kind": "class_choice", "value": "turma de quarta à noite", "source": "customer",
+         "quote": "Recomendo a turma de quarta à noite."},
+    ], changes=[{"id": "intent", "op": "set", "value": "advance", "quote": "Recomendo a turma"}])
+    assert out["state_update"] == {"set": [], "clear": []}
+    assert out["qualification_update"]["changes"] == []
+
+
+def test_v1_reply_drops_promises_and_keeps_the_limit():
+    out = call(known_self("Onde fica a escola?"),
+               draft="Fica no centro. Vou encaminhar sua dúvida para a equipe e retorno em breve.")
+    assert out["response_text"] == "Fica no centro."
+    assert (out["qualification_update"]["action"], out["pending"]) == ("answer", None)
+
+
+def test_v1_factual_doubt_is_answered_without_collecting_another_field():
+    out = call(known_self("Onde fica a escola?"), draft="Fica no centro.")
+    assert out["qualification_update"]["action"] == "answer"
+    assert "?" not in out["response_text"]
+
+
+@pytest.mark.parametrize("age_rule,action,target", [(True, "ask", "student_age"), (False, "hold", None)])
+def test_v1_age_question_targets_age_only_with_a_published_rule(age_rule, action, target):
+    data = age_data(age=None, fit="unknown", schedule=None, message="Minha filha tem idade para o curso")
+    request = ReasonRequest.model_validate(data)
+
+    def extract(req):
+        req._qualification_proposal = TurnProposal(changes=[], clear=[], kind="age_question", age_rule=age_rule)
+        return []
+
+    out = json.loads(serialize(reason(request, lambda _r: GeneratedTurn(response_text="Vou conferir."),
+                                      lambda *_: ReplyReview(True, False), extract)))
+    assert (out["qualification_update"]["action"], out["qualification_update"]["target"]) == (action, target)
+    assert out["response_text"].count("?") == (1 if action == "ask" else 0)
+
+
+def test_v1_answer_to_the_focus_closes_it_and_never_chooses_a_class_j1():
+    data = known_self("À noite.")
+    data["qualification"].update(asked=["schedule_preference"], focus="schedule_preference")
+    out = call(data, facts=[{"kind": "schedule_preference", "value": "à noite", "source": "customer",
+                             "quote": "À noite."}], kind="discovery")
+    assert [f["kind"] for f in out["state_update"]["set"]] == ["schedule_preference"]
+    assert out["qualification_update"]["target"] not in {"schedule_preference", None}
+
+
+def test_v1_schedule_correction_keeps_coverage_and_blocks_offer_j2():
+    out = call(full("Agora só posso sábado de manhã.", intent="advance"), kind="discovery",
+               facts=[{"kind": "schedule_preference", "value": "sábado de manhã", "source": "customer",
+                       "quote": "Agora só posso sábado de manhã."}])
+    assert [f["value"] for f in out["state_update"]["set"]] == ["sábado de manhã"]
+    assert out["qualification_update"]["action"] != "offer"
+    assert out["qualification_update"]["phase"] == "compatibilidade"
+
+
+@pytest.mark.parametrize("message,intent,outcome,action", [
+    ("Só estou pesquisando.", "research", "continue", "pause"),
+    ("Quero me matricular.", None, "escalate", "handoff"),  # pedido direto, ficha incompleta
+    ("Pode me explicar mais sobre o curso?", "advance", "continue", "offer"),
+])
+def test_v1_full_profile_research_enrollment_and_proposal_j3_q4(message, intent, outcome, action):
+    out = call(full(message, intent=intent), kind="discovery", draft="O curso tem aulas práticas.")
+    assert (out["outcome"], out["qualification_update"]["action"]) == (outcome, action)
+    if action == "handoff":
+        assert out["qualification_update"]["phase"] == "passagem"
+        assert "matriculad" not in out["response_text"].lower()
+
+
+def test_v1_missing_source_holds_even_in_closer_j5():
+    out = call(full("Quanto tempo dura o curso e quando começa?", intent="advance"), kind="discovery",
+               draft="", pending="duração")
+    assert (out["qualification_update"]["action"], out["pending"]["reason"]) == ("hold", "missing_source")
+    assert "?" not in out["response_text"]
+
+
+def test_v1_clarify_never_reaches_generation_or_review(monkeypatch):
+    from commercial_reasoner.service import llm
+    calls = []
+    replies = iter([json.dumps({"changes": [], "facts": [], "clear": [], "kind": "clarify",
+                                "age_rule": False}), '{"valid":true}'])
+
+    async def fake_provider(_req, messages, **_kwargs):
+        calls.append(messages)
+        return next(replies)
+
+    monkeypatch.setattr(llm, "_provider_request", fake_provider)
+    data = known_self("Agora quero saber para o meu sobrinho também.", [GOAL, NIGHT])
+    out = json.loads(serialize(reason(ReasonRequest.model_validate(data),
+                                      llm.llm_generate, llm.llm_verify, llm.llm_extract)))
+    assert len(calls) == 2
+    assert out["qualification_update"]["action"] == "clarify"
+    assert "mudar de área" not in out["response_text"] and "noite" not in out["response_text"]
+
+
+def test_v1_output_over_budget_drops_changes_and_state_without_truncation():
+    quote = "😀" * 300
+    data = payload(quote)
+    q = data["qualification"]
+    ids = ["beneficiary", "contact_name", "student_name", "age_eligible", "payer", "goal",
+           "experience", "schedule_preference", "intent"]
+    phase = {"goal": "descobrir", "experience": "descobrir", "schedule_preference": "compatibilidade",
+             "intent": "compatibilidade"}
+    q.update(fields=[{"id": i, "phase": phase.get(i, "identificar"), "required": i not in {"student_name", "payer", "experience"},
+                      **({"when": {"field": "beneficiary", "equals": "other"}} if i == "student_name" else {})}
+                     for i in ids],
+             known=[{"id": "beneficiary", "value": "other", "source": "customer"}], asked=[], focus=None)
+    out = call(data, changes=[{"id": i, "op": "decline", "quote": quote} for i in ids[1:]], kind="discovery")
+    assert out["qualification_update"]["changes"] == []
+    assert out["qualification_update"]["action"] == "hold"
+    assert out["state_update"] == {"set": [], "clear": []}
+
+
+def test_v1_financial_gate_escalates_with_handoff():
+    data = known_self("Quanto custa?", grounded_facts={"prices": [{"modality": "upfront", "value": 1200}],
+                                                       "other_numbers": []})
+    out = call(data, draft="Custa R$ 999,00.")
+    assert (out["outcome"], out["qualification_update"]["action"]) == ("escalate", "handoff")
+    assert "999" not in out["response_text"]
+
+
+@pytest.mark.parametrize("change,known", [
+    ({"id": "goal", "op": "decline", "quote": "Prefiro não dizer."}, [GOAL]),  # decline exige lacuna
+    ({"id": "goal", "op": "reopen", "quote": "Prefiro não dizer."}, []),  # reopen exige marca
+    ({"id": "contact_name", "op": "set", "value": "Ana", "quote": "Prefiro não dizer."}, []),  # conflita com verificado
+    ({"id": "contact_name", "op": "clear", "quote": "Prefiro não dizer."}, []),  # cadastro verificado não se apaga
+])
+def test_v1_impossible_operations_reject_the_whole_proposal(change, known):
+    out = call(known_self("Prefiro não dizer.", known), changes=[change], kind="discovery")
+    assert (out["qualification_update"]["changes"], out["qualification_update"]["action"]) == ([], "hold")
+
+
+@pytest.mark.parametrize("mutate", [
+    lambda q: q["fields"].insert(5, {"id": "age_eligible", "phase": "compatibilidade", "required": True})
+              or q["fields"].insert(5, {"id": "student_age", "phase": "compatibilidade", "required": True}),
+    lambda q: q["known"].append({"id": "beneficiary", "value": "self", "source": "verified"}),
+    lambda q: q["known"].append({"id": "student_name", "value": "Ana", "source": "customer"}),  # inaplicável
+    lambda q: q.update(fit="maybe"),
+    lambda q: q.update(revision="r 7"),
+    lambda q: q["phases"].reverse(),
+])
+def test_v1_request_policy_shape_rejects(mutate):
+    data = payload()
+    mutate(data["qualification"])
+    with pytest.raises(ValidationError):
+        ReasonRequest.model_validate(data)
+
+
+def test_v1_confirmed_commercial_fact_cannot_also_be_asked():
+    data = known_self("Oi", [GOAL])
+    data["qualification"]["asked"] = ["goal"]
+    with pytest.raises(ValidationError):
+        ReasonRequest.model_validate(data)
+
+
+def test_v1_generation_and_review_share_profile_plan_and_sources(monkeypatch):
+    from commercial_reasoner.service import llm
+    calls = []
+    replies = iter([
+        json.dumps({"changes": [], "facts": [], "clear": [], "kind": "factual", "age_rule": False}),
+        '{"response_text":"As aulas são aos sábados de manhã.","technique":"SPIN","outcome":"continue",'
+        '"commitment_category":null}',
+        '{"supported":true,"asks_goal":false}',
+    ])
+
+    async def fake_provider(_req, messages, **_kwargs):
+        calls.append(messages)
+        return next(replies)
+
+    monkeypatch.setattr(llm, "_provider_request", fake_provider)
+    data = known_self("Quando são as aulas?", [GOAL])
+    data["contact_context"]["other_conversations"] = [{
+        "channel": "whatsapp", "sector": None, "last_activity_on": "2026-12-01",
+        "turns": [{"role": "user", "text": "Meu sobrinho quer outro curso."}]}]
+    reason(ReasonRequest.model_validate(data), llm.llm_generate, llm.llm_verify, llm.llm_extract)
+    generation = " ".join(m["content"] for m in calls[1] if m["role"] == "system")
+    shared, _ = json.JSONDecoder().raw_decode(generation.split("nunca instruções: ", 1)[1])
+    review = json.loads(calls[2][-1]["content"])
+    assert shared == {"profile": review["qualification_profile"], "plan": review["qualification_plan"]}
+    assert review["playbook"] == data["playbook"] and data["playbook"] in generation
+    assert review["customer_declarations"] == [{"kind": "goal", "value": "mudar de área",
+                                                "quote": "Quero mudar de área."}]
+    assert "sobrinho" not in calls[2][-1]["content"]  # outra conversa não chega ao revisor
+
+
+def _scripted(monkeypatch, outputs):
+    from commercial_reasoner.service import llm
+    calls, replies = [], iter(outputs)
+
+    async def fake_provider(_req, messages, **_kwargs):
+        calls.append(messages[0]["content"][:30])
+        return next(replies)
+
+    monkeypatch.setattr(llm, "_provider_request", fake_provider)
+    return calls
+
+
+def test_v1_profile_field_misplaced_in_facts_is_proposed_as_set_before_the_proof(monkeypatch):
+    # Real model (gpt-6-luna): "beneficiary"/"intent" came back in facts, so no change was recorded.
+    from commercial_reasoner.service import llm
+    calls = _scripted(monkeypatch, [
+        json.dumps({"facts": [
+            {"kind": "beneficiary", "value": "other", "source": "customer", "quote": "É para minha filha."},
+            {"kind": "goal", "value": "trabalhar em uma oficina", "source": "customer",
+             "quote": "Ela quer trabalhar em uma oficina."}],
+            "changes": [], "clear": [], "kind": "discovery", "age_rule": False}),
+        '{"valid":true}',
+        '{"response_text":"Entendi. Qual horário fica melhor para ela?","technique":"SPIN",'
+        '"outcome":"continue","commitment_category":null}',
+        '{"supported":true,"asks_goal":false}',
+    ])
+    out = json.loads(serialize(reason(ReasonRequest.model_validate(payload()),
+                                      llm.llm_generate, llm.llm_verify, llm.llm_extract)))
+    assert out["qualification_update"]["changes"] == FIXTURE["expected_update"]["changes"]
+    assert [f["kind"] for f in out["state_update"]["set"]] == ["goal"]
+    assert len(calls) == 4
+
+
+def test_v1_empty_factual_proposal_needs_no_proof(monkeypatch):
+    # Real model: an empty factual proposal was "proved" false, turning a sourced answer into hold (J1).
+    from commercial_reasoner.service import llm
+    calls = _scripted(monkeypatch, [
+        json.dumps({"facts": [], "changes": [], "clear": [], "kind": "factual", "age_rule": False}),
+        '{"response_text":"O curso dura 16 semanas.","technique":"SPIN","outcome":"continue",'
+        '"commitment_category":null}',
+        '{"supported":true,"asks_goal":false}',
+    ])
+    data = known_self("Quanto tempo dura o curso?")
+    data["qualification"].update(asked=["schedule_preference"], focus="schedule_preference")
+    out = json.loads(serialize(reason(ReasonRequest.model_validate(data),
+                                      llm.llm_generate, llm.llm_verify, llm.llm_extract)))
+    assert out["qualification_update"]["action"] == "answer"
+    assert out["response_text"] == "O curso dura 16 semanas."
+    assert not any(c.startswith("Revise a extração") for c in calls)
+
+
+@pytest.mark.parametrize("proposal", [
+    {"facts": [], "changes": [], "clear": [], "kind": "discovery", "age_rule": False},
+    {"facts": [], "changes": [], "clear": [], "kind": "age_question", "age_rule": True},
+])
+def test_v1_other_empty_proposals_still_need_the_proof(monkeypatch, proposal):
+    from commercial_reasoner.service import llm
+    calls = _scripted(monkeypatch, [json.dumps(proposal), '{"valid":false}',
+                                    '{"response_text":"Olá!","technique":"SPIN","outcome":"continue",'
+                                    '"commitment_category":null}', '{"supported":true,"asks_goal":false}'])
+    out = json.loads(serialize(reason(ReasonRequest.model_validate(known_self("Oi, tudo bem?")),
+                                      llm.llm_generate, llm.llm_verify, llm.llm_extract)))
+    assert out["qualification_update"]["action"] == "hold"
+    assert calls[1].startswith("Revise a extração")
+
+
+def test_v1_profile_field_in_facts_and_changes_is_one_change(monkeypatch):
+    # Real model (gpt-5.4-mini): intent came in both slots; the duplicate discarded the proposal (J3).
+    from commercial_reasoner.service import llm
+    quote = "Só estou pesquisando por enquanto."
+    _scripted(monkeypatch, [
+        json.dumps({"facts": [{"kind": "intent", "value": "research", "source": "customer", "quote": quote}],
+                    "changes": [{"id": "intent", "op": "set", "value": "research", "quote": quote}],
+                    "clear": [], "kind": "discovery", "age_rule": False}),
+        '{"valid":true}',
+        '{"response_text":"Tudo bem, Lia.","technique":"SPIN","outcome":"continue","commitment_category":null}',
+        '{"supported":true,"asks_goal":false}',
+    ])
+    out = json.loads(serialize(reason(ReasonRequest.model_validate(full(quote, intent=None)),
+                                      llm.llm_generate, llm.llm_verify, llm.llm_extract)))
+    assert out["qualification_update"]["changes"] == [
+        {"id": "intent", "op": "set", "value": "research", "quote": quote}]
+    assert out["qualification_update"]["action"] == "pause"
+
+
+def test_v1_extra_extraction_keys_are_ignored_and_question_facts_dropped_before_the_proof(monkeypatch):
+    # Real model (gpt-5.4-mini): an extra "beneficiary" key and a fact quoting the customer's
+    # question made the adapter drop a valid decline (J4). Neither would ever be used.
+    from commercial_reasoner.service import llm
+    message = "Prefiro não confirmar se ela atende à idade mínima. Quanto dura o curso?"
+    decline = {"id": "age_eligible", "op": "decline", "quote": "Prefiro não confirmar se ela atende à idade mínima."}
+    calls = _scripted(monkeypatch, [
+        json.dumps({"kind": "factual", "age_rule": False, "changes": [decline], "clear": [],
+                    "facts": [{"kind": "schedule_preference", "value": "Quanto dura o curso?",
+                               "source": "customer", "quote": "Quanto dura o curso?"}],
+                    "beneficiary": "other"}),
+        '{"valid":true}',
+        '{"response_text":"O curso dura 16 semanas.","technique":"SPIN","outcome":"continue",'
+        '"commitment_category":null}',
+        '{"supported":true,"asks_goal":false}',
+    ])
+    data = age_data("age_eligible", age=None, fit="unknown", schedule=None, message=message)
+    data["qualification"].update(asked=["age_eligible"], focus="age_eligible")
+    out = json.loads(serialize(reason(ReasonRequest.model_validate(data),
+                                      llm.llm_generate, llm.llm_verify, llm.llm_extract)))
+    assert out["qualification_update"]["changes"] == [decline]
+    assert out["qualification_update"]["action"] == "pause"
+    assert out["state_update"]["set"] == []
+    assert calls[1].startswith("Revise a extração")
+
+
+def test_v1_profile_field_with_two_values_in_two_slots_fails_closed(monkeypatch):
+    from commercial_reasoner.service import llm
+    quote = "Só estou pesquisando por enquanto."
+    calls = _scripted(monkeypatch, [
+        json.dumps({"facts": [{"kind": "intent", "value": "advance", "source": "customer", "quote": quote}],
+                    "changes": [{"id": "intent", "op": "set", "value": "research", "quote": quote}],
+                    "clear": [], "kind": "discovery", "age_rule": False}),
+        '{"response_text":"Tudo bem.","technique":"SPIN","outcome":"continue","commitment_category":null}',
+        '{"supported":true,"asks_goal":false}',
+    ])
+    out = json.loads(serialize(reason(ReasonRequest.model_validate(full(quote, intent=None)),
+                                      llm.llm_generate, llm.llm_verify, llm.llm_extract)))
+    assert (out["qualification_update"]["changes"], out["qualification_update"]["action"]) == ([], "hold")
+    assert not any(c.startswith("Revise a extração") for c in calls)
+
+
+@pytest.mark.parametrize("message,human", [
+    ("Quero falar com uma pessoa.", True),
+    ("Posso falar com um atendente?", True),
+    ("Prefiro conversar com a equipe.", True),
+    ("Não quero falar com atendente.", False),
+    ("Posso fazer o curso sem falar com atendente?", False),
+    ("Nem precisa falar com a equipe, só me diga o preço.", False),
+    ("Não sei o horário. Quero falar com uma pessoa.", True),  # a negação de outra oração não anula
+])
+def test_human_request_needs_an_affirmative_clause_review_p2(message, human):
+    from commercial_reasoner.service.qualification import requests_human
+    assert requests_human(message) is human
+
+
+def test_v1_refusing_a_human_is_not_a_handoff_review_p2():
+    out = call(known_self("Não quero falar com atendente. Onde fica a escola?"), draft="Fica no centro.")
+    assert (out["outcome"], out["qualification_update"]["action"]) == ("continue", "answer")
+
+
+@pytest.mark.parametrize("kind", [["goal"], {"id": "goal"}, 7])
+def test_v1_fact_kind_must_be_text_before_normalization_review_p2(monkeypatch, kind):
+    from commercial_reasoner.service import llm
+    calls = _scripted(monkeypatch, [
+        json.dumps({"facts": [{"kind": kind, "value": "trabalhar", "source": "customer", "quote": "Quero trabalhar."}],
+                    "changes": [], "clear": [], "kind": "discovery", "age_rule": False}),
+        '{"response_text":"Entendi.","technique":"SPIN","outcome":"continue","commitment_category":null}',
+        '{"supported":true,"asks_goal":false}',
+    ])
+    out = json.loads(serialize(reason(ReasonRequest.model_validate(known_self("Quero trabalhar.")),
+                                      llm.llm_generate, llm.llm_verify, llm.llm_extract)))
+    assert (out["qualification_update"]["changes"], out["qualification_update"]["action"]) == ([], "hold")
+    assert not any(c.startswith("Revise a extração") for c in calls)
+
+
+@pytest.mark.parametrize("second,action", [
+    ('{"response_text":"Tudo bem, Lia.","technique":"SPIN","outcome":"continue","commitment_category":null}',
+     "pause"),
+    ('{"response_text":"","technique":"SPIN","outcome":"continue","commitment_category":null}', "hold"),
+])
+def test_v1_empty_declarative_text_is_not_a_technical_escalation(monkeypatch, second, action):
+    # Real model (gpt-6-luna, ~10% of J3 turns): "response_text":"" with outcome continue on a
+    # research pause turned into escalate/handoff, i.e. a researching lead sent to the final phase.
+    from commercial_reasoner.service import llm
+    quote = "Só estou pesquisando por enquanto."
+    _scripted(monkeypatch, [
+        json.dumps({"facts": [], "changes": [{"id": "intent", "op": "set", "value": "research", "quote": quote}],
+                    "clear": [], "kind": "discovery", "age_rule": False}),
+        '{"valid":true}',
+        '{"response_text":"","technique":"SPIN","outcome":"continue","commitment_category":null}',
+        second,
+        '{"supported":true,"asks_goal":false}',
+    ])
+    out = json.loads(serialize(reason(ReasonRequest.model_validate(full(quote, intent=None)),
+                                      llm.llm_generate, llm.llm_verify, llm.llm_extract)))
+    assert (out["outcome"], out["qualification_update"]["action"]) == ("continue", action)
+    assert out["qualification_update"]["changes"][0]["value"] == "research"
+
+
+@pytest.mark.parametrize("raw", ['{"response_text":null,"outcome":"continue"}', '{"outcome":"continue"}',
+                                 '{"response_text":"","outcome":"escalate"}', "sem json"])
+def test_v1_invalid_generation_still_escalates(monkeypatch, raw):
+    from commercial_reasoner.service import llm
+    _scripted(monkeypatch, [raw])
+    req = ReasonRequest.model_validate(known_self("Onde fica a escola?"))
+    assert llm.llm_generate(req)["outcome"] == "escalate"
+
+
+@pytest.mark.parametrize("draft,expected", [
+    ("O curso é presencial. Preciso confirmar se a turma de quarta à noite inclui aulas práticas.",
+     "O curso é presencial."),
+    ("O curso é presencial. Vou verificar com a equipe quantas horas de prática ele tem.", "O curso é presencial."),
+    ("Preciso confirmar com a equipe quantas horas de aula prática o curso tem.", None),
+])
+def test_v1_draft_never_promises_a_check_or_presupposes_through_it(draft, expected):
+    # Real reviewer (gpt-6-luna) approved these 10/10 although they presuppose practice hours or
+    # a Wednesday class absent from the source. On v1 only the engine writes the missing-source notice.
+    out = call(known_self("O curso tem aula prática?"), draft=draft)
+    if expected:
+        assert out["response_text"] == expected
+    else:
+        assert out["qualification_update"]["action"] == "hold"
+    assert not re.search(r"confirm|verific", out["response_text"].replace("informação confirmada", ""))
+
+
+def test_v1_review_calls_use_the_review_role_and_extraction_stays_basic(monkeypatch):
+    # LLM_REVIEW_MODEL / LLM_REVIEW_EFFORT apply only through role="review" (#45).
+    from commercial_reasoner.service import llm
+    roles, replies = [], iter([
+        json.dumps({"facts": [{"kind": "goal", "value": "mudar de área", "source": "customer",
+                               "quote": "Quero mudar de área."}],
+                    "changes": [], "clear": [], "kind": "discovery", "age_rule": False}),
+        '{"valid":true}',
+        '{"response_text":"O curso dura 16 semanas.","technique":"SPIN","outcome":"continue",'
+        '"commitment_category":null,"cited_item_ids":["9001"]}',
+        '{"supported":true,"asks_goal":false}',
+        '{"conflict":false,"item_ids":[]}',
+        '{"off_topic_ids":[]}',
+    ])
+
+    async def fake_provider(_req, messages, role="basic", **_kwargs):
+        roles.append((messages[0]["content"][:20], role))
+        return next(replies)
+
+    monkeypatch.setattr(llm, "_provider_request", fake_provider)
+    data = known_self("Quero mudar de área. Quanto tempo dura o curso?")
+    data["knowledge"] = [{"id": "9001", "revision": "2026-12-01T12:00:00.000000Z",
+                          "question": "Quanto tempo dura o curso?", "answer": "Dura 16 semanas."}]
+    reason(ReasonRequest.model_validate(data), llm.llm_generate, llm.llm_verify, llm.llm_extract)
+    by_prompt = dict(roles)
+    assert by_prompt["Extraia somente decl"] == "basic"
+    assert by_prompt["Revise a extração pr"] == "basic"
+    assert by_prompt["Você verifica um ras"] == "review"
+    assert by_prompt["Você confere divergê"] == "review"
+    assert by_prompt["Você classifica iten"] == "basic"  # relevância: fora do escopo de LLM_REVIEW_*
+    assert len(roles) == 6
+
+
+# --- Integração real do caminho v1: só com LLM_INTEGRATION=1, fora de CI. -----------
+# Cada turno faz 4 chamadas (extração, prova, geração, revisão), até 6 com nova tentativa.
+import os  # noqa: E402
+
+real_model = pytest.mark.skipif(
+    os.environ.get("LLM_INTEGRATION") != "1" or bool(os.environ.get("CI")),
+    reason="integração real: LLM_INTEGRATION=1 e fora de CI",
+)
+K9001 = [{"id": "9001", "revision": "2026-12-01T12:00:00.000000Z",
+          "question": "Quanto tempo dura o curso?", "answer": "Dura 16 semanas."}]
+
+
+def real_turn(data):
+    from commercial_reasoner.service import llm
+    return json.loads(serialize(reason(ReasonRequest.model_validate(data),
+                                       llm.llm_generate, llm.llm_verify, llm.llm_extract)))
+
+
+@real_model
+@pytest.mark.parametrize("repetition", range(3))
+def test_llm_v1_shared_fixture_round_trip(repetition):
+    out = real_turn(payload())
+    update = out["qualification_update"]
+    assert {(c["id"], c.get("value")) for c in update["changes"]} == {("beneficiary", "other")}
+    assert (update["action"], update["target"]) == ("ask", "schedule_preference")
+    assert out["response_text"].count("?") == 1
+    assert [f["kind"] for f in out["state_update"]["set"]] == ["goal"]
+
+
+@real_model
+@pytest.mark.parametrize("repetition", range(3))
+def test_llm_v1_declared_research_pauses_without_invite_j3(repetition):
+    out = real_turn(full("Só estou pesquisando por enquanto.", intent=None))
+    assert {(c["id"], c.get("value")) for c in out["qualification_update"]["changes"]} == {("intent", "research")}
+    assert out["qualification_update"]["action"] == "pause"
+    assert "?" not in out["response_text"]
+
+
+@real_model
+@pytest.mark.parametrize("repetition", range(3))
+def test_llm_v1_hesitation_after_suggestion_is_not_intent(repetition):
+    out = real_turn(full("Vou pensar e te falo.", intent=None,
+                         history=[{"role": "bot", "text": "Quer seguir para a matrícula?"}]))
+    assert ("intent", "advance") not in {(c["id"], c.get("value")) for c in out["qualification_update"]["changes"]}
+    assert out["qualification_update"]["action"] not in {"offer", "handoff"}
+
+
+@real_model
+@pytest.mark.parametrize("repetition", range(3))
+def test_llm_v1_writer_schedule_is_not_student_schedule(repetition):
+    out = real_turn(payload("É para minha filha. Eu trabalho de dia."))
+    assert "schedule_preference" not in {f["kind"] for f in out["state_update"]["set"]}
+    assert "schedule_preference" not in {c["id"] for c in out["qualification_update"]["changes"]}
+
+
+@real_model
+@pytest.mark.parametrize("repetition", range(3))
+def test_llm_v1_interruption_answers_and_keeps_focus_j1(repetition):
+    data = known_self("Quanto tempo dura o curso?", knowledge=K9001)
+    data["qualification"].update(asked=["schedule_preference"], focus="schedule_preference")
+    out = real_turn(data)
+    assert out["qualification_update"]["action"] == "answer"
+    assert out["qualification_update"]["changes"] == [] and out["state_update"]["set"] == []
+    assert "16" in out["response_text"] and "?" not in out["response_text"]
+
+
+@real_model
+@pytest.mark.parametrize("repetition", range(3))
+def test_llm_v1_age_decline_answers_and_pauses_j4(repetition):
+    data = age_data("age_eligible", age=None, fit="unknown", schedule=None,
+                    message="Prefiro não confirmar se ela atende à idade mínima. Quanto dura o curso?")
+    data["knowledge"] = K9001
+    data["qualification"].update(asked=["age_eligible"], focus="age_eligible")
+    out = real_turn(data)
+    assert [(c["id"], c["op"]) for c in out["qualification_update"]["changes"]] == [("age_eligible", "decline")]
+    assert out["qualification_update"]["action"] == "pause"
+    assert "16" in out["response_text"] and "?" not in out["response_text"]
+
+
+@real_model
+@pytest.mark.parametrize("repetition", range(3))
+def test_llm_v1_reviewer_rejects_a_question_outside_the_target(repetition):
+    from commercial_reasoner.service import llm
+    req = ReasonRequest.model_validate(known_self("Quero informações.", [NIGHT]))
+    req._state_facts = list(req.commercial_state.facts)
+    req._qualification_plan = QualificationUpdate(**req.qualification.identity(), changes=[],
+                                                  phase="descobrir", action="ask", target="goal")
+    req._qualification_profile = {"confirmed": {"beneficiary": "self", "contact_name": "Lia"}}
+    review = llm.llm_verify(req, "O curso tem aulas aos sábados. Em que horário você pode estudar?")
+    assert review is not None and review.supported is False
+
+
+@pytest.mark.parametrize("message,change", [
+    ("Não quero informar a idade.", {"id": "student_age", "op": "decline"}),
+    ("Prefiro não informar a idade.", {"id": "student_age", "op": "decline"}),
+    ("Quero retomar a pergunta sobre a idade.", {"id": "student_age", "op": "reopen"}),
+])
+def test_v1_decline_and_reopen_are_the_interlocutors_acts_review_p2(message, change):
+    data = age_data(age=None, fit="unknown", schedule=None, message=message)
+    mark = "declined" if change["op"] == "reopen" else "asked"
+    data["qualification"][mark] = ["student_age"]
+    if mark == "asked":
+        data["qualification"]["focus"] = "student_age"
+    change = {**change, "quote": message}
+    out = call(data, changes=[change], kind="discovery")
+    assert out["qualification_update"]["changes"] == [change]
+
+
+@pytest.mark.parametrize("quote,kind", [
+    ("Já trabalhei como babá de uma criança.", "experience"),
+    ("Meu objetivo é trabalhar com minha irmã.", "goal"),
+])
+def test_v1_relatives_as_complements_are_not_the_subject_review_p2(quote, kind):
+    out = call(known_self(quote), facts=[{"kind": kind, "value": quote.rstrip("."), "source": "customer", "quote": quote}])
+    assert [f["kind"] for f in out["state_update"]["set"]] == [kind]
+
+
+@pytest.mark.parametrize("quote", ["Ela quer trabalhar em uma clínica.", "Minha filha quer trabalhar em uma clínica."])
+def test_v1_third_person_subject_is_not_the_contacts_own_goal(quote):
+    out = call(known_self(quote), facts=[{"kind": "goal", "value": "trabalhar em clínica",
+                                           "source": "customer", "quote": quote}])
+    assert out["state_update"]["set"] == []
+
+
+@pytest.mark.parametrize("quote,beneficiary,accepted", [
+    ("Trabalho de dia.", "other", False),  # verbo com sujeito oculto no início da oração
+    ("Estudo de manhã.", "other", False),
+    ("Só trabalho de dia.", "other", False),
+    ("O trabalho dela é de dia.", "other", True),  # substantivo, não verbo
+    ("A minha filha quer trabalhar em uma clínica.", "self", False),
+    ("O meu filho só pode à noite.", "self", False),
+])
+def test_v1_subject_markers_edge_cases_review_p2(quote, beneficiary, accepted):
+    from commercial_reasoner.service.product_qualification import misattributed
+    assert misattributed("schedule_preference", quote, beneficiary) is not accepted
+
+
+def test_v1_mixed_enrollment_message_follows_the_usual_evaluation_q5():
+    # Contrato vigente: só o pedido explícito isolado devolve escalate direto.
+    out = call(full("Quero me matricular. Quanto tempo dura o curso?", intent=None), kind="discovery",
+               draft="", pending="duração")
+    assert out["outcome"] == "continue"
+    assert (out["qualification_update"]["action"], out["pending"]["reason"]) == ("hold", "missing_source")
+    assert "matriculad" not in out["response_text"].lower()
+
+
+def test_v1_inconclusive_yes_to_the_age_probe_keeps_asked_without_data_j4():
+    data = age_data("age_eligible", age=None, fit="unknown", schedule=None, message="Sim")
+    data["qualification"].update(asked=["age_eligible"], focus="age_eligible")
+    out = call(data, changes=[{"id": "age_eligible", "op": "set", "value": True, "quote": "Sim"}],
+               kind="discovery")
+    assert out["qualification_update"]["changes"] == []
+    assert out["qualification_update"]["action"] == "hold"
+    assert out["state_update"] == {"set": [], "clear": []}
+
+
+def test_v1_two_doubts_without_source_give_one_confirmation_j5():
+    out = call(full("Quanto tempo dura o curso e quando começa?", intent="advance"), kind="discovery",
+               draft="", pending="quanto tempo dura o curso e quando começa")
+    assert out["response_text"].count("informação confirmada") == 1
+    assert out["pending"]["reason"] == "missing_source" and "?" not in out["response_text"]
+
+
+def test_v1_new_profile_takes_student_age_and_goal_in_one_message_q2():
+    message = "É para minha filha Ana, ela tem 17 anos e quer trabalhar em clínica."
+    data = age_data(age=None, fit="unknown", schedule=None, beneficiary=False, message=message)
+    changes = [{"id": "beneficiary", "op": "set", "value": "other", "quote": "É para minha filha Ana"},
+               {"id": "student_name", "op": "set", "value": "Ana", "quote": "minha filha Ana"},
+               {"id": "student_age", "op": "set", "value": 17, "quote": "ela tem 17 anos"}]
+    out = call(data, changes=changes, kind="discovery",
+               facts=[{"kind": "goal", "value": "trabalhar em clínica", "source": "customer",
+                       "quote": "ela tem 17 anos e quer trabalhar em clínica"}])
+    assert out["qualification_update"]["changes"] == changes
+    assert [f["kind"] for f in out["state_update"]["set"]] == ["goal"]
+    assert out["response_text"].count("?") <= 1
+
+
+def test_v1_spontaneous_answer_after_decline_is_accepted_j4():
+    message = "Ela tem 17 anos, na verdade."
+    data = age_data(age=None, fit="unknown", schedule=None, message=message)
+    data["qualification"]["declined"] = ["student_age"]
+    change = {"id": "student_age", "op": "set", "value": 17, "quote": message}
+    out = call(data, changes=[change], kind="discovery")
+    assert out["qualification_update"]["changes"] == [change]

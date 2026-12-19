@@ -16,6 +16,7 @@ import base64
 import binascii
 import hashlib
 import hmac
+import json
 import logging
 import os
 
@@ -24,7 +25,7 @@ from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, status
 from pydantic import ValidationError
 
 from . import reasoning
-from .contract import ReasonRequest, make_event_id, serialize, sign
+from .contract import Outcome, ReasonRequest, Technique, build_envelope, make_event_id, serialize, sign
 
 app = FastAPI(title="Commercial Reasoner - contrato LATE + gate + reasoning")
 logger = logging.getLogger(__name__)
@@ -113,8 +114,21 @@ async def _process(
     extract: reasoning.ExtractFn | None = None,
 ) -> None:
     # reasoning.reason e sync (chamada HTTP ao LLM) -> threadpool, sem travar o loop.
-    envelope = await asyncio.to_thread(reasoning.reason, req, generate, verify, extract)
-    raw = serialize(envelope)
+    try:
+        envelope = await asyncio.to_thread(reasoning.reason, req, generate, verify, extract)
+        raw = serialize(envelope)
+    except Exception:
+        if req.qualification is None:
+            raise
+        # A valid v1 request must still obtain a scoped callback after a technical
+        # failure. Do not log the exception or customer data and never resend a draft.
+        logger.warning("qualification_turn_failed")
+        envelope = build_envelope(
+            req, response_text="Não tenho informação segura para responder agora.",
+            technique=Technique.VOSS, outcome=Outcome.CONTINUE,
+            knowledge_citations=[] if req.knowledge is not None else None,
+        )
+        raw = serialize(envelope)
     sig = sign(raw, secret)
     await _deliver(raw, sig)
 
@@ -132,8 +146,23 @@ async def reason(request: Request, background: BackgroundTasks):
         raise HTTPException(status_code=status.HTTP_408_REQUEST_TIMEOUT, detail="prazo de leitura excedido") from None
     _verify_ingress_signature(request, raw)
     try:
+        # Preserve the old parser for requests without v1. Duplicate keys in a
+        # v1 JSON object would make the signed evidence ambiguous.
+        duplicates = False
+
+        def collect(pairs):
+            nonlocal duplicates
+            data = dict(pairs)
+            duplicates = duplicates or len(data) != len(pairs)
+            return data
+
+        parsed = json.loads(raw, object_pairs_hook=collect)
+        if isinstance(parsed, dict) and "qualification" in parsed:
+            if duplicates:
+                raise ValueError("duplicate JSON key")
+            raw.decode("utf-8", errors="strict")
         req = ReasonRequest.model_validate_json(raw)
-    except ValidationError:
+    except (ValidationError, ValueError, UnicodeError, RecursionError):
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="payload invalido") from None
     secret = _secret()  # fail-closed cedo, antes de aceitar
     try:
