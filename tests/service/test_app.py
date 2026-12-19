@@ -363,7 +363,7 @@ def test_modo_llm_reprova_rascunho_e_entrega_somente_fallback(monkeypatch):
     callback = []
     alternation = []
 
-    async def fake_provider(_req, messages, *, temperature, max_tokens, time_limit=None):
+    async def fake_provider(_req, messages, *, temperature, max_tokens, time_limit=None, role="basic"):
         is_review = time_limit is not None
         alternation.append(is_review)
         if is_review:
