@@ -259,6 +259,26 @@ e `commitment_category=outro`. Isso mantém disponível a cotação determiníst
 do consumidor e permite revisão humana das demais sugestões. O parecer é
 probabilístico e não substitui fatos canônicos nem autorização de envio.
 
+### Quando falta a duração do curso
+
+Com `commercial_state` e `knowledge` ativos, uma pergunta exclusiva sobre a
+duração do curso pode gerar `pending.reason = "missing_source"`. O assunto vem
+da fala atual do cliente. A resposta informa que a duração ainda é desconhecida,
+sem prometer contato humano. O consumidor continua responsável pela revisão.
+
+- Se o gerador indica uma pendência, a engine procura indícios de duração no
+  playbook e nos itens recebidos. Se alguma fonte puder responder, o caso segue
+  para revisão com `pending: null`. Conflitos preservam `knowledge_conflict`.
+- Após duas reprovações de conteúdo, a recuperação do assunto exige também
+  `knowledge: []` explícito. Com itens recebidos, a revisão pode ter falhado na
+  verificação de relevância ou conflito. O motivo permanece indeterminado.
+- Indisponibilidade do revisor, repetição de pergunta e bloqueio financeiro não
+  comprovam falta de fonte. Rascunhos recusados não fornecem texto nem citações
+  de apoio. Uma resposta aprovada com duração e fonte continua com sua citação.
+
+A regra considera somente as fontes fornecidas na chamada. Não consulta o
+catálogo inteiro nem calcula a duração a partir dos horários de aula.
+
 ## 7. Validação da integração
 
 O [conjunto de testes do serviço](./tests/service/) cobre assinatura sobre
