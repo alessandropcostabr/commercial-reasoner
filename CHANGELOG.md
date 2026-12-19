@@ -2,6 +2,15 @@
 
 ## Em revisão
 
+- No endpoint direto da OpenAI, `gpt-6-luna` (e seus snapshots) envia
+  `reasoning_effort: "none"`, como `gpt-5.4-mini`. `gpt-4.1*` continua sem esse
+  campo. Provedores compatíveis (OpenRouter) não mudam.
+- Resposta HTTP 4xx não transitória (400, 401, 403, 404) do provedor passa a gerar
+  o log `llm_provider_error` (status, modelo, `error.type`, `code` e `param`). O
+  turno continua escalando e a chamada não é repetida.
+- Cada chamada bem-sucedida gera o log `llm_call` com modelo pedido e devolvido,
+  `x-request-id`, `finish_reason` e `usage` (entrada, cache, saída, raciocínio).
+  Campo ausente aparece como `None`. O contrato com o LATE não muda.
 - Em recomendações de turma, a revisão confere a grade do curso e o horário
   declarado pelo cliente separadamente. Após um veto, o gerador recebe uma
   orientação mais curta para informar só o horário compatível. A nova proposta
