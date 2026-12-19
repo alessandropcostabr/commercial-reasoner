@@ -765,6 +765,9 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
                 return finish(" ".join(filter(None, (draft, notice if topic else ""))),
                               final_plan, outcome, gen, topic)
         req._retry_reason = "unsupported"
+    if outcome == Outcome.CLOSE:
+        # Discard the unreviewed text, never the closing: answer, no question.
+        return finish(_QUALIFIED_HOLD, decide(q, p, outcome="close"), Outcome.CLOSE)
     if vetoes == 2 and missing_duration and not req.knowledge:
         return finish(_DURATION_NOTICE, decide(q, p, blocked=True), topic=req.message.strip())
     return finish(_QUALIFIED_HOLD, decide(q, p, blocked=True))

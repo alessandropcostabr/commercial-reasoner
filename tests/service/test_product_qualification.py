@@ -514,3 +514,16 @@ def test_v1_best_class_uses_schedule_comparison_in_generation_and_review(monkeyp
     assert "indicação de horário" in calls[3][0]["content"]
     assert out["state_update"] == {"set": [], "clear": []}  # recomendação não é escolha
     assert out["qualification_update"]["target"] != "schedule_preference"
+
+
+@pytest.mark.parametrize("review", [ReplyReview(False, False), None])
+def test_v1_close_survives_a_rejected_or_unreviewed_draft_review_p2(review):
+    from commercial_reasoner.service.contract import Outcome
+    request = ReasonRequest.model_validate(known_self("Obrigado, era só isso."))
+    out = json.loads(serialize(reason(
+        request, lambda _req: GeneratedTurn(response_text="Até logo, Lia!", outcome=Outcome.CLOSE),
+        lambda *_: review, lambda req: setattr(req, "_qualification_proposal", TurnProposal(
+            changes=[], clear=[], kind="factual", age_rule=False)) or [])))
+    assert out["outcome"] == "close"
+    assert (out["qualification_update"]["action"], out["qualification_update"]["target"]) == ("answer", None)
+    assert "Até logo" not in out["response_text"] and "?" not in out["response_text"]
