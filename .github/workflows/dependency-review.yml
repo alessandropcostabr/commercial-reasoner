@@ -1,0 +1,12 @@
+name: Dependency Review
+on:
+  pull_request:
+    branches: [master]
+permissions:
+  contents: read
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Review dependency changes
+        uses: actions/dependency-review-action@2031cfc080254a8a887f58cffee85186f0e49e48 # v4
