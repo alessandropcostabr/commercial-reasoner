@@ -985,3 +985,29 @@ def test_v1_third_person_subject_is_not_the_contacts_own_goal(quote):
 def test_v1_subject_markers_edge_cases_review_p2(quote, beneficiary, accepted):
     from commercial_reasoner.service.product_qualification import misattributed
     assert misattributed("schedule_preference", quote, beneficiary) is not accepted
+
+
+def test_v1_mixed_enrollment_message_follows_the_usual_evaluation_q5():
+    # Contrato vigente: só o pedido explícito isolado devolve escalate direto.
+    out = call(full("Quero me matricular. Quanto tempo dura o curso?", intent=None), kind="discovery",
+               draft="", pending="duração")
+    assert out["outcome"] == "continue"
+    assert (out["qualification_update"]["action"], out["pending"]["reason"]) == ("hold", "missing_source")
+    assert "matriculad" not in out["response_text"].lower()
+
+
+def test_v1_inconclusive_yes_to_the_age_probe_keeps_asked_without_data_j4():
+    data = age_data("age_eligible", age=None, fit="unknown", schedule=None, message="Sim")
+    data["qualification"].update(asked=["age_eligible"], focus="age_eligible")
+    out = call(data, changes=[{"id": "age_eligible", "op": "set", "value": True, "quote": "Sim"}],
+               kind="discovery")
+    assert out["qualification_update"]["changes"] == []
+    assert out["qualification_update"]["action"] == "hold"
+    assert out["state_update"] == {"set": [], "clear": []}
+
+
+def test_v1_two_doubts_without_source_give_one_confirmation_j5():
+    out = call(full("Quanto tempo dura o curso e quando começa?", intent="advance"), kind="discovery",
+               draft="", pending="quanto tempo dura o curso e quando começa")
+    assert out["response_text"].count("informação confirmada") == 1
+    assert out["pending"]["reason"] == "missing_source" and "?" not in out["response_text"]
