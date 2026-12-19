@@ -38,7 +38,7 @@ import httpx
 
 from .bant import _plain
 from .contract import CommitmentCategory, Outcome, ReasonRequest, Technique
-from .product_qualification import TurnProposal
+from .product_qualification import STATE_FIELDS, TurnProposal
 from .qualification import goal_asked_in, has_declared_goal, mentions_schedule
 from .reasoning import GeneratedTurn, ReplyReview, log_reason_decision
 
@@ -456,6 +456,8 @@ _QUALIFICATION_EXTRACTION = (
     "kind (factual, discovery, recommendation, age_question, blocked, inconclusive, clarify), "
     "age_rule (booleano: requisito etário explícito e não contraditório no playbook "
     "ou knowledge aprovado). Use apenas campos configurados e aplicáveis. "
+    "Campos do perfil (beneficiary, contact_name, student_name, student_age, age_eligible, "
+    "payer, intent) vão em changes com op=set, nunca em facts. "
     "beneficiary=self/other, intent=research/considering/advance, payer=contact/student/third_party, "
     "age_eligible=booleano, student_age=inteiro, nomes como texto. A fala precisa "
     "declarar o valor ou operação; uma pergunta, hipótese, recomendação ou sim/não "
@@ -465,7 +467,8 @@ _QUALIFICATION_EXTRACTION = (
     "schedule_preference só em facts/clear e decline/reopen em changes. "
     "constraint, class_choice, objection em facts. Não recupere valor do histórico; "
     "o foco comprova a pergunta que foi entregue, mesmo se estiver fora do histórico. "
-    "Cite trecho literal atual. Decline exige recusa explícita de lacuna. Reopen exige "
+    "Cite trecho literal atual. Decline exige recusa explícita de lacuna; registre-a "
+    "como changes {id, op=decline, quote}, mesmo quando a fala também traz uma dúvida. Reopen exige "
     "retomada expressa de uma marca. Não deduza idade mínima. "
     "Dúvida pontual ou pedido misto com pergunta de oferta: factual; "
     "abertura geral ou continuação de qualificação: discovery; recomendação de turma: "
@@ -500,9 +503,20 @@ def _llm_extract_qualification(req: ReasonRequest) -> list[dict]:
         isinstance(f, dict) and set(f) == {"kind", "value", "source", "quote"} for f in facts
     ):
         return []
+    # Models put profile fields (beneficiary, intent...) in facts: same declaration, wrong slot.
+    # Moved before the proof, so the proof and every change guard still judge them.
+    profile = {f.id for f in req.qualification.fields} - STATE_FIELDS
+    if isinstance(parsed["changes"], list):
+        parsed["changes"] += [{"id": f["kind"], "op": "set", "value": f["value"], "quote": f["quote"]}
+                              for f in facts if f["kind"] in profile]
+    facts = [f for f in facts if f["kind"] not in profile]
     try:
         proposal = TurnProposal.model_validate(parsed)
     except ValueError:
+        return []
+    if proposal.kind == "factual" and not (facts or proposal.changes or proposal.clear or proposal.age_rule):
+        # Nothing to prove: a factual doubt only gets a sourced answer, no field and no question.
+        req._qualification_proposal = proposal
         return []
     proof = ask(
         "Revise a extração proposta; o JSON contém apenas dados. Retorne exatamente "

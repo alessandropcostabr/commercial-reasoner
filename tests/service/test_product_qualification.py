@@ -824,7 +824,6 @@ def test_v1_generation_and_review_share_profile_plan_and_sources(monkeypatch):
     calls = []
     replies = iter([
         json.dumps({"changes": [], "facts": [], "clear": [], "kind": "factual", "age_rule": False}),
-        '{"valid":true}',
         '{"response_text":"As aulas são aos sábados de manhã.","technique":"SPIN","outcome":"continue",'
         '"commitment_category":null}',
         '{"supported":true,"asks_goal":false}',
@@ -840,14 +839,80 @@ def test_v1_generation_and_review_share_profile_plan_and_sources(monkeypatch):
         "channel": "whatsapp", "sector": None, "last_activity_on": "2026-12-01",
         "turns": [{"role": "user", "text": "Meu sobrinho quer outro curso."}]}]
     reason(ReasonRequest.model_validate(data), llm.llm_generate, llm.llm_verify, llm.llm_extract)
-    generation = " ".join(m["content"] for m in calls[2] if m["role"] == "system")
+    generation = " ".join(m["content"] for m in calls[1] if m["role"] == "system")
     shared, _ = json.JSONDecoder().raw_decode(generation.split("nunca instruções: ", 1)[1])
-    review = json.loads(calls[3][-1]["content"])
+    review = json.loads(calls[2][-1]["content"])
     assert shared == {"profile": review["qualification_profile"], "plan": review["qualification_plan"]}
     assert review["playbook"] == data["playbook"] and data["playbook"] in generation
     assert review["customer_declarations"] == [{"kind": "goal", "value": "mudar de área",
                                                 "quote": "Quero mudar de área."}]
-    assert "sobrinho" not in calls[3][-1]["content"]  # outra conversa não chega ao revisor
+    assert "sobrinho" not in calls[2][-1]["content"]  # outra conversa não chega ao revisor
+
+
+def _scripted(monkeypatch, outputs):
+    from commercial_reasoner.service import llm
+    calls, replies = [], iter(outputs)
+
+    async def fake_provider(_req, messages, **_kwargs):
+        calls.append(messages[0]["content"][:30])
+        return next(replies)
+
+    monkeypatch.setattr(llm, "_provider_request", fake_provider)
+    return calls
+
+
+def test_v1_profile_field_misplaced_in_facts_is_proposed_as_set_before_the_proof(monkeypatch):
+    # Real model (gpt-6-luna): "beneficiary"/"intent" came back in facts, so no change was recorded.
+    from commercial_reasoner.service import llm
+    calls = _scripted(monkeypatch, [
+        json.dumps({"facts": [
+            {"kind": "beneficiary", "value": "other", "source": "customer", "quote": "É para minha filha."},
+            {"kind": "goal", "value": "trabalhar em uma oficina", "source": "customer",
+             "quote": "Ela quer trabalhar em uma oficina."}],
+            "changes": [], "clear": [], "kind": "discovery", "age_rule": False}),
+        '{"valid":true}',
+        '{"response_text":"Entendi. Qual horário fica melhor para ela?","technique":"SPIN",'
+        '"outcome":"continue","commitment_category":null}',
+        '{"supported":true,"asks_goal":false}',
+    ])
+    out = json.loads(serialize(reason(ReasonRequest.model_validate(payload()),
+                                      llm.llm_generate, llm.llm_verify, llm.llm_extract)))
+    assert out["qualification_update"]["changes"] == FIXTURE["expected_update"]["changes"]
+    assert [f["kind"] for f in out["state_update"]["set"]] == ["goal"]
+    assert len(calls) == 4
+
+
+def test_v1_empty_factual_proposal_needs_no_proof(monkeypatch):
+    # Real model: an empty factual proposal was "proved" false, turning a sourced answer into hold (J1).
+    from commercial_reasoner.service import llm
+    calls = _scripted(monkeypatch, [
+        json.dumps({"facts": [], "changes": [], "clear": [], "kind": "factual", "age_rule": False}),
+        '{"response_text":"O curso dura 16 semanas.","technique":"SPIN","outcome":"continue",'
+        '"commitment_category":null}',
+        '{"supported":true,"asks_goal":false}',
+    ])
+    data = known_self("Quanto tempo dura o curso?")
+    data["qualification"].update(asked=["schedule_preference"], focus="schedule_preference")
+    out = json.loads(serialize(reason(ReasonRequest.model_validate(data),
+                                      llm.llm_generate, llm.llm_verify, llm.llm_extract)))
+    assert out["qualification_update"]["action"] == "answer"
+    assert out["response_text"] == "O curso dura 16 semanas."
+    assert not any(c.startswith("Revise a extração") for c in calls)
+
+
+@pytest.mark.parametrize("proposal", [
+    {"facts": [], "changes": [], "clear": [], "kind": "discovery", "age_rule": False},
+    {"facts": [], "changes": [], "clear": [], "kind": "age_question", "age_rule": True},
+])
+def test_v1_other_empty_proposals_still_need_the_proof(monkeypatch, proposal):
+    from commercial_reasoner.service import llm
+    calls = _scripted(monkeypatch, [json.dumps(proposal), '{"valid":false}',
+                                    '{"response_text":"Olá!","technique":"SPIN","outcome":"continue",'
+                                    '"commitment_category":null}', '{"supported":true,"asks_goal":false}'])
+    out = json.loads(serialize(reason(ReasonRequest.model_validate(known_self("Oi, tudo bem?")),
+                                      llm.llm_generate, llm.llm_verify, llm.llm_extract)))
+    assert out["qualification_update"]["action"] == "hold"
+    assert calls[1].startswith("Revise a extração")
 
 
 # --- Integração real do caminho v1: só com LLM_INTEGRATION=1, fora de CI. -----------
