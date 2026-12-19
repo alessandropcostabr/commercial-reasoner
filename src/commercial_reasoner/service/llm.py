@@ -109,6 +109,18 @@ _DEFINITE_CLASS = re.compile(
 _CUSTOMER_REQUEST = re.compile(r"\bque (?:voce|vc|o senhor|a senhora)\b")
 
 
+_WEEK = ("segunda", "terca", "quarta", "quinta", "sexta", "sabado", "domingo")
+_DAY_RANGE = re.compile(rf"\b({'|'.join(_WEEK)})(?:-feira)?\s+(?:a|ate)\s+({'|'.join(_WEEK)})(?:-feira)?\b")
+
+
+def _expand_day_ranges(plain: str) -> str:
+    """"segunda a sexta" vale para cada dia entre os dois."""
+    def days(m):
+        a, b = _WEEK.index(m.group(1)), _WEEK.index(m.group(2))
+        return " ".join(_WEEK[a:b + 1]) if a <= b else m.group(0)
+    return _DAY_RANGE.sub(days, plain)
+
+
 def _period_of(hour: int) -> str:
     return "manha" if hour < 12 else "tarde" if hour < 18 else "noite"
 
@@ -126,7 +138,7 @@ def _options(text: str) -> list[dict]:
     `tokens` guarda os códigos ("T-204") do trecho. Dia sem período fica como opção só de dia.
     """
     options = []
-    for chunk in re.split(r"(?<=[.;!?])\s+|\n+", _plain(text)):
+    for chunk in re.split(r"(?<=[.;!?])\s+|\n+", _expand_day_ranges(_plain(text))):
         group, found = None, []
         for m in _SLOT_TOKEN.finditer(chunk):
             kind, value = m.lastgroup, m.group(m.lastgroup)
@@ -144,6 +156,8 @@ def _options(text: str) -> list[dict]:
                 found.append(group)
                 group = None
             group = group or _new_option()
+            if completes:
+                group["trailing"] = False  # o relógio fechou a opção: o próximo dia abre outra
             if kind == "day":
                 group["trailing"] |= bool(group["periods"])
                 group["days"].add(value.rstrip("s"))

@@ -172,6 +172,12 @@ def _check(slot):
     ("Aulas à noite, às quartas, das 19h às 22h.", "de quarta às 19h", True),
     ("Aulas à noite, às quartas, das 19h às 22h.", "de quarta às 22h", False),
     ("Aulas de manhã às quartas, 19h às sextas.", "de quarta às 19h", False),
+    ("Aulas à noite, às quartas às 19h e sextas às 20h.", "de sexta às 20h", True),
+    ("Aulas à noite, às quartas às 19h e sextas às 20h.", "de quarta às 19h", True),
+    ("Aulas à noite, às quartas às 19h e sextas às 20h.", "de sexta às 19h", False),
+    ("Aulas à noite, às quartas e sextas, das 19h às 22h.", "de sexta às 19h", True),
+    ("Aulas de segunda a sexta, às 19h.", "de quarta às 19h", True),
+    ("Aulas de segunda-feira a quarta-feira, às 19h.", "de quinta às 19h", False),
     # equivalências: plural, acento, 19h/19:00, dias compartilhando o período
     ("Aulas nas quartas e sextas à noite.", "de sexta à noite", True),
     ("Aulas nas quartas e sextas à noite.", "de sexta de manhã", False),
