@@ -134,10 +134,13 @@ def _options(text: str) -> list[dict]:
                 continue
             # "trailing": os dias vieram depois do período ("noite: quartas e quintas") e o
             # compartilham; senão um dia novo depois de um período, ou um período novo depois
-            # dos dias que o seguiram, abre outra opção.
+            # dos dias que o seguiram, abre outra opção. Só o relógio que completa o período
+            # já dito ("à noite, às quartas, das 19h") fica na mesma opção.
+            completes = (kind in ("range", "clock") and group and not group["clocks"]
+                         and _period_of(int(value)) in group["periods"])
             if group and ((kind == "day" and group["days"] and (group["periods"] or group["clocks"])
                            and not group["trailing"])
-                          or (kind != "day" and group["trailing"])):
+                          or (kind != "day" and group["trailing"] and not completes)):
                 found.append(group)
                 group = None
             group = group or _new_option()
