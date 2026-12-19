@@ -1,0 +1,127 @@
+{
+  "request": {
+    "correlation_token": "00000000-0000-0000-0000-000000000001",
+    "message": "É para minha filha. Ela quer trabalhar em uma oficina.",
+    "stage": "qualificacao",
+    "history": [],
+    "playbook": "O curso oferece aulas aos sábados de manhã.",
+    "contact_context": {
+      "crm": {
+        "status": "unavailable",
+        "opportunities": []
+      },
+      "other_conversations": []
+    },
+    "commercial_state": {
+      "interest": {
+        "course": "Curso Oficina Azul"
+      },
+      "facts": []
+    },
+    "qualification": {
+      "version": 1,
+      "product": "oficina-azul",
+      "revision": "r7",
+      "scope": "s1",
+      "snapshot": "v3",
+      "phases": [
+        {
+          "id": "entrada",
+          "role": "asr"
+        },
+        {
+          "id": "identificar",
+          "role": "sdr"
+        },
+        {
+          "id": "descobrir",
+          "role": "sdr"
+        },
+        {
+          "id": "compatibilidade",
+          "role": "sdr"
+        },
+        {
+          "id": "proposta",
+          "role": "closer"
+        },
+        {
+          "id": "passagem",
+          "role": "handoff"
+        }
+      ],
+      "fields": [
+        {
+          "id": "beneficiary",
+          "phase": "identificar",
+          "required": true
+        },
+        {
+          "id": "contact_name",
+          "phase": "identificar",
+          "required": true
+        },
+        {
+          "id": "student_name",
+          "phase": "identificar",
+          "required": false,
+          "when": {
+            "field": "beneficiary",
+            "equals": "other"
+          }
+        },
+        {
+          "id": "goal",
+          "phase": "descobrir",
+          "required": true
+        },
+        {
+          "id": "experience",
+          "phase": "descobrir",
+          "required": false
+        },
+        {
+          "id": "schedule_preference",
+          "phase": "compatibilidade",
+          "required": true
+        },
+        {
+          "id": "intent",
+          "phase": "compatibilidade",
+          "required": true
+        }
+      ],
+      "known": [
+        {
+          "id": "contact_name",
+          "value": "Lia",
+          "source": "verified"
+        }
+      ],
+      "asked": [
+        "beneficiary"
+      ],
+      "focus": "beneficiary",
+      "declined": [],
+      "fit": "unknown"
+    }
+  },
+  "expected_update": {
+    "version": 1,
+    "product": "oficina-azul",
+    "revision": "r7",
+    "scope": "s1",
+    "snapshot": "v3",
+    "changes": [
+      {
+        "id": "beneficiary",
+        "op": "set",
+        "value": "other",
+        "quote": "É para minha filha."
+      }
+    ],
+    "phase": "compatibilidade",
+    "action": "ask",
+    "target": "schedule_preference"
+  }
+}

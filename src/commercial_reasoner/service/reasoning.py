@@ -32,6 +32,10 @@ from .contract import (
     Technique,
     build_envelope,
 )
+from .product_qualification import (
+    AGE_FIELDS, STATE_FIELDS, QualificationUpdate, decide, project,
+    qualification_question, supported_changes,
+)
 from .qualification import (
     asks_goal_question,
     asks_known_experience,
@@ -256,6 +260,8 @@ def reason(
     verify: ReviewFn | None = None,
     extract: ExtractFn | None = None,
 ) -> ResponseEnvelope:
+    if req.qualification is not None:
+        return _reason_qualified(req, generate, verify, extract)
     # O que o cliente declarou em outra conversa conta como já respondido.
     earlier = [
         turn.text
@@ -484,3 +490,182 @@ def _state_fields(req, changed, outcome, gen, pending_topic) -> dict:
         "state_update": {"set": [fact.model_dump(mode="json") for fact in changed], "clear": []},
         "pending": pending,
     }
+
+
+_QUALIFIED_HOLD = "Não tenho informação segura para responder a esse ponto agora."
+
+
+def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
+    """V1 uses published fields and explicit declarations, not legacy rapport.
+
+    Offer verification, knowledge citations, financial gate and outcome semantics
+    remain in force. The plan never writes the integrator's asked/focus marks.
+    """
+    q = req.qualification
+    original_facts = req.commercial_state.facts
+    req = req.model_copy(update={"rapport": None})
+    req._state_facts = [f for f in original_facts if f.source == "customer"]
+    p = project(q, req._state_facts)
+    changes, changed, clear = [], [], []
+    enrollment = requests_enrollment(req.message)
+
+    def finish(text, plan, outcome=Outcome.CONTINUE, gen=None, topic=None):
+        gen = gen or {}
+        update = plan.model_dump(exclude_unset=True)
+        update["changes"] = [change.model_dump(exclude_unset=True) for change in changes]
+        state = _state_fields(req, changed, outcome, gen, topic)
+        state["state_update"]["clear"] = clear
+        try:
+            extension = QualificationUpdate.model_validate(update)
+        except ValidationError:
+            # Never truncate evidence or keep a draft dependent on discarded data.
+            extension = decide(q, project(q, original_facts), outcome=outcome.value, blocked=True)
+            state["state_update"] = {"set": [], "clear": []}
+            if outcome == Outcome.CONTINUE:
+                text, gen, state["pending"] = _QUALIFIED_HOLD, {}, None
+        return build_envelope(
+            req, response_text=text, technique=gen.get("technique", Technique.VOSS),
+            outcome=outcome, commitment_category=gen.get(
+                "commitment_category", classify_commitment(text)),
+            bant=score_bant(req.message), qualification_update=extension,
+            **state,
+            **({"knowledge_citations": _knowledge_citations(req, gen, outcome)}
+               if req.knowledge is not None else {}),
+        )
+
+    if requests_human(req.message) or enrollment:
+        # Even a complete profile is not proof that a transfer or enrollment occurred.
+        return finish("Entendi seu pedido.", decide(q, p, outcome="escalate"), Outcome.ESCALATE)
+
+    proposed = extract(req) if extract else []
+    proposal = req._qualification_proposal
+    blocked = proposal is None
+    if proposal is not None:
+        old_beneficiary = p.confirmed.get("beneficiary")
+        proposed_beneficiary = next((c.value for c in proposal.changes
+                                     if c.id == "beneficiary" and c.op == "set"), old_beneficiary)
+        if (proposal.kind == "clarify"
+                or any(c.id == "beneficiary" and c.op == "clear" for c in proposal.changes)
+                or (old_beneficiary is not None and old_beneficiary != proposed_beneficiary)):
+            # Do not generate personalized text from the previous beneficiary's profile.
+            plan = QualificationUpdate(
+                **q.identity(), changes=[], phase=q.ordered_fields[0].phase,
+                action="clarify", target="beneficiary",
+            )
+            return finish("Só para esclarecer: o curso é para você ou para outra pessoa?", plan)
+        try:
+            changes = supported_changes(q, proposal, req.message, original_facts)
+            beneficiary = proposed_beneficiary
+            applicable = {f.id for f in q.fields if f.applies(beneficiary) is True}
+            verified = [
+                f for f in _verified_facts(req, proposed)
+                if f.source == "customer" and f.evidence.quote in req.message
+                and "?" not in f.evidence.quote
+                and _flat(f.evidence.quote).rstrip(".!") not in {"sim", "nao"}
+                and (f.kind not in STATE_FIELDS or f.kind in applicable)
+            ]
+            clear = list(proposal.clear)
+            if (any(kind not in {f.kind for f in original_facts} for kind in clear)
+                    or any(kind in STATE_FIELDS and kind not in applicable for kind in clear)
+                    or set(clear).intersection(f.kind for f in verified)
+                    or {c.id for c in changes}.intersection(f.kind for f in verified)):
+                raise ValueError("conflicting or inapplicable state operation")
+            remaining = [
+                f for f in req._state_facts if f.kind not in clear
+                and (f.kind not in STATE_FIELDS or f.kind in applicable)
+            ]
+            req._state_facts, changed = _merge_facts(remaining, verified, req.message)
+            if len(changed) > 10:
+                raise ValueError("state update exceeds contract")
+            # Enforce the same projection budget before any text can rely on it.
+            req.commercial_state.__class__(
+                interest=req.commercial_state.interest, facts=req._state_facts)
+            changed_kinds = set(clear) | {
+                f.kind for f in changed if not any(
+                    old.kind == f.kind and old.value == f.value for old in original_facts)
+            }
+            p = project(q, req._state_facts, changes, changed_kinds=changed_kinds)
+        except (ValueError, ValidationError):
+            changes, changed, clear = [], [], []
+            req._state_facts = [f for f in original_facts if f.source == "customer"]
+            p = project(q, req._state_facts)
+            return finish(_QUALIFIED_HOLD, decide(q, p, blocked=True))
+        blocked = proposal.kind in {"blocked", "inconclusive"} or any(
+            f.kind == "objection" for f in changed
+        )
+
+    kind = proposal.kind if proposal else "blocked"
+    if _flat(req.message).rstrip(".!?") in {"sim", "nao"}:
+        # No affirmative signal may complete a field or authorize a sale.
+        blocked = blocked or p.focus is not None or not req.history or req.history[-1].role != "bot"
+        kind = "factual"
+    priority = ("schedule_preference" if kind == "recommendation" else
+                next((f.id for f in q.fields if f.id in AGE_FIELDS), None)
+                if kind == "age_question" else None)
+    discovery = kind == "discovery" or (
+        kind in {"recommendation", "age_question"} and priority in p.eligible)
+    if kind == "age_question" and proposal and not proposal.age_rule:
+        blocked = True
+    plan = decide(q, p, blocked=blocked, factual=not discovery, discovery=discovery,
+                  priority=priority)
+    if plan.action == "ask" and plan.target in AGE_FIELDS and (not proposal or not proposal.age_rule):
+        plan = decide(q, p, blocked=True)
+    req._qualification_profile = {
+        "confirmed": p.confirmed, "missing": p.missing, "unresolved": p.unresolved,
+        "asked": p.asked, "declined": p.declined, "focus": p.focus, "fit": p.fit,
+    }
+    canonical = canonical_from_mapping(req.grounded_facts.model_dump())
+    for attempt in range(2):
+        req._attempt = attempt + 1
+        req._qualification_plan = plan
+        gen = generate(req) if verify is not None else GeneratedTurn(response_text="")
+        outcome = gen.get("outcome", Outcome.CONTINUE)
+        topic = gen.get("pending_topic")
+        draft = gen["response_text"].strip()
+        req._cited_items, conflict = _knowledge_refs(req, gen)
+        if conflict:
+            draft = ""
+            topic = topic or req.message
+            gen = GeneratedTurn({**gen, "cited_item_ids": []})
+            req._cited_items = []
+        if outcome == Outcome.ESCALATE:
+            if topic and not _routed_by_playbook(topic, req.playbook):
+                outcome, draft = Outcome.CONTINUE, ""
+                gen = GeneratedTurn({**gen, "outcome": outcome, "cited_item_ids": []})
+            else:
+                return finish("Entendi seu pedido.", decide(q, p, outcome="escalate"),
+                              Outcome.ESCALATE, gen, topic)
+        if topic or conflict:
+            outcome = Outcome.CONTINUE
+            final_plan = decide(q, p, blocked=True)
+        elif outcome == Outcome.CLOSE:
+            final_plan = decide(q, p, outcome="close")
+        else:
+            final_plan = plan
+        req._qualification_plan = final_plan
+        # The model supplies declarative text only. The catalog supplies the single
+        # allowed solicitation. The reviewer sees the exact resulting text.
+        if "?" in draft:
+            req._retry_reason = "unsupported"
+            continue
+        draft = _without_forward_promise(draft)
+        if final_plan.action == "ask":
+            draft = " ".join(filter(None, (draft, qualification_question(
+                final_plan.target, p.confirmed.get("beneficiary")))))
+        elif final_plan.action == "offer":
+            draft = " ".join(filter(None, (draft, "Gostaria de conversar sobre o próximo passo?")))
+        if check_response(draft, canonical).decision == "block":
+            return finish("Entendi seu pedido.", decide(q, p, outcome="escalate"), Outcome.ESCALATE)
+        if topic:
+            # No promise of contact: an unresolved question is not a handoff receipt.
+            echoed = _echoed_topic(topic, req)
+            notice = f"Não tenho informação confirmada sobre {echoed}." if echoed else _QUALIFIED_HOLD
+            if not draft:
+                return finish(notice, final_plan, Outcome.CONTINUE, gen, topic)
+        if draft and len(draft) <= 4000 and verify is not None:
+            review = verify(req, draft)
+            if review is not None and review.supported:
+                return finish(" ".join(filter(None, (draft, notice if topic else ""))),
+                              final_plan, outcome, gen, topic)
+        req._retry_reason = "unsupported"
+    return finish(_QUALIFIED_HOLD, decide(q, p, blocked=True))
