@@ -45,6 +45,7 @@ Corpo JSON:
 | `rapport` | `null`, número finito ou objeto JSON | não | objeto até 2 KiB/profundidade 3 |
 | `stage` | string 1..100 | sim | estágio de venda atual, ecoado sem validar a FSM |
 | `contact_context` | objeto fechado (ver abaixo) ou `null` | não | vida do contato no LATE; ausente (ou `null`) quando a chave do LATE está desligada |
+| `commercial_state` | objeto ou `null` | não | interesse atual (`interest.course`) e até 20 fatos (`facts`), limitados a 4 KiB em conjunto (§6) |
 | `knowledge` | até 5 itens (ver abaixo) ou `null` | não | itens **aprovados** da base de conhecimento do setor; fonte só de atributo descritivo |
 
 > **Forma EXATA de `grounded_facts`:** a engine rejeita chaves desconhecidas e coerção de tipos.
@@ -175,6 +176,8 @@ de aplicar o resultado à conversa.
 | `bant` | objeto/`null` | sim (campo presente, valor nullable) | present-with-`null` quando ausente; a engine NÃO enforça a forma `{budget,authority,need,timeline}` 0-10 (dict livre) - o LATE valida a forma se precisar |
 | `commitment_category` | enum/`null` | sim (campo presente) | `null`\|`preco`\|`prazo`\|`forma_pagamento`\|`desconto`\|`frete`\|`outro` (§5) |
 | `outcome` | enum | sim | `continue`\|`close`\|`escalate` |
+| `state_update` | objeto | com `commercial_state` preenchido | `set` propõe fatos e `clear` lista os tipos a retirar do estado vigente (§6) |
+| `pending` | objeto ou `null` | com `commercial_state` preenchido | `topic` e `reason` (`missing_source`, `routing_rule` ou `knowledge_conflict`) quando há assunto pendente |
 | `knowledge_citations` | lista | só se o request trouxe `knowledge` | até 5 `{"id", "revision", "use": "support"\|"conflict"}`; sem `support` em `escalate` e no texto neutro de revisão |
 
 Grafia, obrigatoriedade, tipo e domínio de **cada** campo têm de ser fixados contra o envelope real
@@ -231,9 +234,24 @@ LATE encaminha a conversa sem enviar a resposta bloqueada.
 
 ## 6. Grounding e estado
 
-O consumidor envia os fatos comerciais verificados em cada chamada. Quando
-envia `history`, o prompt usa apenas as mensagens anteriores do cliente.
-O serviço HTTP não mantém um banco de conversas.
+O consumidor envia os fatos comerciais verificados em cada chamada. O gerador
+recebe os dois lados de `history` para dar continuidade à conversa. O histórico
+não comprova atributos da oferta. O serviço HTTP não mantém um banco de conversas.
+
+Com `commercial_state`, a engine verifica as citações do cliente antes de
+atualizar os fatos usados na geração. `schedule_preference` descreve a
+disponibilidade. `class_choice` exige um aceite na mensagem atual. Uma resposta
+como “essa mesmo” exige uma única opção identificável na fala imediatamente
+anterior do atendimento. Uma pergunta sobre a melhor turma não cria uma escolha.
+
+Se o cliente negar explicitamente ter escolhido qualquer turma, a engine
+propõe `{"set": [], "clear": ["class_choice"]}` quando houver escolha vigente.
+A correção vale inclusive para uma escolha inferida. As demais informações e
+o histórico permanecem. Uma nova escolha explícita substitui a anterior com
+`set`. O mesmo tipo nunca aparece nas duas listas. Essa atualização não reserva
+vaga nem cancela matrícula. A decisão de estado independe da aprovação do
+rascunho. Sem `commercial_state` ou com `null`, o callback omite `state_update`
+e `pending`.
 
 A engine extrai `professional_experience` de declarações explícitas da
 mensagem atual e devolve somente a categoria normalizada em `rapport`. O
@@ -258,6 +276,26 @@ indisponível ou reprovação final produzem texto neutro com `outcome=continue`
 e `commitment_category=outro`. Isso mantém disponível a cotação determinística
 do consumidor e permite revisão humana das demais sugestões. O parecer é
 probabilístico e não substitui fatos canônicos nem autorização de envio.
+
+### Quando falta a duração do curso
+
+Com `commercial_state` e `knowledge` ativos, uma pergunta exclusiva sobre a
+duração do curso pode gerar `pending.reason = "missing_source"`. O assunto vem
+da fala atual do cliente. A resposta informa que a duração ainda é desconhecida,
+sem prometer contato humano. O consumidor continua responsável pela revisão.
+
+- Se o gerador indica uma pendência, a engine procura indícios de duração no
+  playbook e nos itens recebidos. Se alguma fonte puder responder, o caso segue
+  para revisão com `pending: null`. Conflitos preservam `knowledge_conflict`.
+- Após duas reprovações de conteúdo, a recuperação do assunto exige também
+  `knowledge: []` explícito. Com itens recebidos, a revisão pode ter falhado na
+  verificação de relevância ou conflito. O motivo permanece indeterminado.
+- Indisponibilidade do revisor, repetição de pergunta e bloqueio financeiro não
+  comprovam falta de fonte. Rascunhos recusados não fornecem texto nem citações
+  de apoio. Uma resposta aprovada com duração e fonte continua com sua citação.
+
+A regra considera somente as fontes fornecidas na chamada. Não consulta o
+catálogo inteiro nem calcula a duração a partir dos horários de aula.
 
 ## 7. Validação da integração
 

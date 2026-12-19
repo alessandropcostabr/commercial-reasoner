@@ -19,6 +19,7 @@ from typing import Callable, NamedTuple, Optional
 
 from ..memory import canonical_from_mapping, check_response
 from .bant import _plain, score_bant
+from .class_choice import accepts_choice, choice_reply, retracts_choice
 from .commitment import classify_commitment
 from pydantic import ValidationError
 
@@ -65,6 +66,8 @@ ExtractFn = Callable[[ReasonRequest], list[dict]]
 
 _ESCALATION_TEXT = "Vou encaminhar para a equipe."
 _REVIEW_TEXT = "Preciso confirmar esse detalhe com a equipe."
+_UNRESOLVED_TEXT = "Não consigo responder com segurança agora."
+_DURATION_NOTICE = "Ainda não tenho a duração confirmada para este curso."
 
 # Herda nível e saída do serviço Uvicorn, inclusive para decisões bem-sucedidas.
 _logger = logging.getLogger("uvicorn.error.commercial_reasoner")
@@ -72,6 +75,36 @@ _logger = logging.getLogger("uvicorn.error.commercial_reasoner")
 
 def _tokens(text: str) -> list[str]:
     return [word.rstrip("s") for word in re.findall(r"[a-z]+", _plain(text))]
+
+
+# Só perguntas isoladas. Um prazo de pagamento ou de acesso não é a duração do curso.
+_COURSE_DURATION = re.compile(
+    r"quanto (?:(?:tempo )?dura|tempo de duracao tem) (?:o|esse|este) curso"
+    r"|(?:o|esse|este) curso dura quanto tempo"
+    r"|qual (?:e )?(?:a )?duracao (?:do|desse|deste) curso"
+)
+# Horário de uma aula não é a duração do curso. Uma quantidade avulsa como
+# "16h", por outro lado, é ambígua e basta para deixar a decisão em revisão.
+_CLASS_SCHEDULE = re.compile(
+    r"(?:^|[.;:!?] )(?:ha )?aulas (?=de |as |aos |nas )"
+    r"|\b(?:das|as|segunda|terca|quarta|quinta|sexta|sabado|domingo)[,:]? "
+    r"\d{1,2} *(?:h\d{0,2}|horas?|:\d\d)\b"
+)
+_POSSIBLE_DURATION = re.compile(
+    r"\b\d{1,2}[/-]\d{1,2}\b|\d+ *(?:h\d{0,2}|aulas?|sem|mes|d|min)\b"
+    r"|\b(?:\d+|dois|duas|tres|quatro|cinco|seis|sete|oito|nove|dez|onze|doze) "
+    r"(?:segundas|tercas|quartas|quintas|sextas|sabados|domingos)\b"
+    r"|(?<![a-z])(?:dura\w*|tempo|prazo|carga|conclu\w*|termin\w*|periodo\w*|"
+    r"minutos?|horas?|dias?|seman\w*|quinzen\w*|mes(?:es)?|mensal\w*|"
+    r"\w*mestr\w*|anos?|anual\w*|aulas|encontros?|modulos?|"
+    r"janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)\b"
+)
+
+
+def _possible_duration(req: ReasonRequest) -> bool:
+    """Procura indícios nas fontes, sem inferir duração ou confiar no rascunho."""
+    sources = [req.playbook or "", *(f"{i.question} {i.answer}" for i in req.knowledge or ())]
+    return any(_POSSIBLE_DURATION.search(_CLASS_SCHEDULE.sub(" ", _flat(text))) for text in sources)
 
 
 def _pending_notice(topic: str, req: ReasonRequest) -> str:
@@ -198,12 +231,15 @@ def _verified_facts(req: ReasonRequest, proposed: list[dict]) -> list[Commercial
         if source == "customer" and isinstance(value, str) and not (_key_words(value) & _key_words(needle)):
             source = "engine_inference"
         try:
-            facts.append(CommercialFact.model_validate({
+            fact = CommercialFact.model_validate({
                 "kind": item.get("kind"), "value": value, "source": source,
                 "evidence": {**evidence, "quote": needle},
-            }))
+            })
         except ValidationError:
             continue
+        if fact.kind == "class_choice" and not accepts_choice(req, fact):
+            continue
+        facts.append(fact)
     return facts
 
 
@@ -274,15 +310,23 @@ def reason(
     goal_addressed = goal_asked or any(map(has_declared_goal, [req.message, *earlier]))
     from_state = None
     changed: list[CommercialFact] = []
+    cleared: list[str] = []
     if req.commercial_state is not None:
         started = perf_counter()
         proposed = extract(req) if extract else []
         verified = _verified_facts(req, proposed)
-        req._state_facts, changed = _merge_facts(req.commercial_state.facts, verified, req.message)
+        current = req.commercial_state.facts
+        # Uma troca explícita já substitui a escolha. Nunca mande set e clear juntos.
+        if (any(f.kind == "class_choice" for f in current) and retracts_choice(req.message)
+                and not any(f.kind == "class_choice" for f in verified)):
+            cleared.append("class_choice")
+            current = [f for f in current if f.kind not in cleared]
+        req._state_facts, changed = _merge_facts(current, verified, req.message)
         changed = changed[-10:]
         kinds = ",".join(sorted({fact.kind for fact in changed})) or "-"
         log_reason_decision(
-            req, "state", f"state_set={kinds} state_discarded={len(proposed) - len(verified)}", started,
+            req, "state", f"state_set={kinds} state_discarded={len(proposed) - len(verified)}"
+            + (" state_clear=class_choice" if cleared else ""), started,
         )
         # O estado também alimenta as travas determinísticas de repetição.
         goal_addressed = goal_addressed or any(fact.kind == "goal" for fact in req._state_facts)
@@ -304,13 +348,25 @@ def reason(
     })
     req._state_facts = facts
 
+    own_choice = choice_reply(req)
     canonical = canonical_from_mapping(req.grounded_facts.model_dump())
     # O contrato atual não fornece uma ação verificada de matrícula.
     enrollment_requested = requests_enrollment(req.message)
     pending_topic = None
+    structured_review = req.commercial_state is not None and req.knowledge is not None
+    duration_question = structured_review and bool(
+        _COURSE_DURATION.fullmatch(_flat(req.message).rstrip("?.! ")))
+    missing_duration = duration_question and not _possible_duration(req)
     for attempt in range(2):
         req._attempt = attempt + 1
         attempt_started = perf_counter()
+        if own_choice:
+            # Só declara o estado do contato. Não há informação da oferta para revisar.
+            log_reason_decision(req, "attempt", "choice_status", attempt_started)
+            response_text = own_choice
+            outcome = Outcome.CONTINUE
+            gen = GeneratedTurn(response_text=response_text, commitment_category=None)
+            break
         if enrollment_requested:
             gen = GeneratedTurn(
                 response_text=_ESCALATION_TEXT,
@@ -390,12 +446,21 @@ def reason(
                 req._retry_reason = "goal" if review.supported else "unsupported"
                 continue
 
-        if attempt:
-            log_reason_decision(req, "attempt", "retry_exhausted", attempt_started)
+        # Duas reprovações não provam falta de fonte. A pergunta e as fontes
+        # podem comprovar a lacuna independentemente de ambos os rascunhos.
+        # Com itens, a verificação de assunto ou conflito pode ter falhado.
+        if (attempt and req._retry_reason == "unsupported" and review is not None
+                and not review.supported and missing_duration and not req.knowledge):
+            pending_topic = req.message.strip()
+            response_text = _DURATION_NOTICE
+            log_reason_decision(req, "attempt", "missing_course_duration", attempt_started)
+        else:
+            if attempt:
+                log_reason_decision(req, "attempt", "retry_exhausted", attempt_started)
+            response_text = _UNRESOLVED_TEXT if structured_review else _REVIEW_TEXT
 
         # A policy do interlocutor ainda pode substituir o fallback por uma
         # cotação determinística. Sem substituição, OUTRO exige revisão.
-        response_text = _REVIEW_TEXT
         outcome = Outcome.CONTINUE
         gen = GeneratedTurn(
             response_text=response_text,
@@ -403,6 +468,19 @@ def reason(
             commitment_category=CommitmentCategory.OUTRO,
         )
         break
+
+    # Um tópico ainda pode acompanhar uma fala parcial aceita. Só depois do
+    # gate e da revisão, remova a promessa, o texto e eventuais citações sem uso.
+    if (duration_question and outcome == Outcome.CONTINUE and pending_topic
+            and not _knowledge_refs(req, gen)[1]):
+        if not missing_duration:
+            log_reason_decision(req, "attempt", "duration_needs_review", attempt_started)
+            pending_topic = None
+            response_text = _UNRESOLVED_TEXT
+        else:
+            pending_topic = req.message.strip()
+            response_text = _DURATION_NOTICE
+        gen = GeneratedTurn(response_text=response_text, commitment_category=CommitmentCategory.OUTRO)
 
     technique: Technique = gen.get("technique", Technique.VOSS)
     rapport = with_qualification(gen.get("rapport", req.rapport), experience, goal_asked)
@@ -436,7 +514,7 @@ def reason(
         rapport=rapport,
         stage=gen.get("stage"),
         bant=bant,
-        **(_state_fields(req, changed, outcome, gen, pending_topic) if req.commercial_state is not None else {}),
+        **(_state_fields(req, changed, cleared, outcome, gen, pending_topic) if req.commercial_state is not None else {}),
         **({"knowledge_citations": _knowledge_citations(req, gen, outcome)} if req.knowledge is not None else {}),
     )
 
@@ -467,9 +545,10 @@ def _knowledge_citations(req, gen, outcome) -> list[dict]:
             + [{"id": i, "revision": revision[i], "use": "conflict"} for i in conflict])
 
 
-def _state_fields(req, changed, outcome, gen, pending_topic) -> dict:
+def _state_fields(req, changed, cleared, outcome, gen, pending_topic) -> dict:
     # Só o ponto que o gerador nomeou vira pendência; escalate técnico
-    # (matrícula, gate, provedor, revisor) segue com pending null.
+    # continua sem pendência. A exceção é a recuperação de duração sem
+    # fonte após duas reprovações de conteúdo, ancorada na fala do cliente.
     pending = None
     _, conflict = _knowledge_refs(req, gen)
     if conflict and outcome != Outcome.ESCALATE:
@@ -479,7 +558,7 @@ def _state_fields(req, changed, outcome, gen, pending_topic) -> dict:
             "reason": "knowledge_conflict",
         }
     elif pending_topic and pending_topic.strip():
-        # escalate escolhido pelo gerador = regra de encaminhamento do playbook.
+        # Só o encaminhamento explícito do gerador segue a regra do playbook.
         routed = gen.get("outcome") == Outcome.ESCALATE
         # O tópico não passa pelo revisor: fora do eco, vai a fala do próprio cliente.
         pending = {
@@ -487,7 +566,7 @@ def _state_fields(req, changed, outcome, gen, pending_topic) -> dict:
             "reason": "routing_rule" if routed else "missing_source",
         }
     return {
-        "state_update": {"set": [fact.model_dump(mode="json") for fact in changed], "clear": []},
+        "state_update": {"set": [fact.model_dump(mode="json") for fact in changed], "clear": cleared},
         "pending": pending,
     }
 
@@ -513,8 +592,7 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
         gen = gen or {}
         update = plan.model_dump(exclude_unset=True)
         update["changes"] = [change.model_dump(exclude_unset=True) for change in changes]
-        state = _state_fields(req, changed, outcome, gen, topic)
-        state["state_update"]["clear"] = clear
+        state = _state_fields(req, changed, clear, outcome, gen, topic)
         try:
             extension = QualificationUpdate.model_validate(update)
         except ValidationError:
