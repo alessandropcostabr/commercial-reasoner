@@ -323,3 +323,96 @@ def test_extension_utf8_budget_and_no_truncation():
         QualificationUpdate.model_validate(data)
     data["changes"] = data["changes"][:1]
     assert QualificationUpdate.model_validate(data).changes[0].quote == "😀" * 300
+
+
+NIGHT = {"kind": "schedule_preference", "value": "à noite", "source": "customer",
+         "evidence": {"where": "current_conversation", "quote": "À noite.", "on": "2026-12-18"}}
+SATURDAY = {**NIGHT, "value": "sábado de manhã",
+            "evidence": {**NIGHT["evidence"], "quote": "Agora só posso sábado de manhã."}}
+
+
+def age_data(age_field="student_age", age=14, *, fit="fail", schedule=NIGHT, revision="r7",
+             beneficiary=True, message="Agora só posso sábado de manhã."):
+    """Common fixture policy plus one published age requirement; contact name absent."""
+    data = payload(message)
+    q = data["qualification"]
+    q["fields"].insert(5, {"id": age_field, "phase": "compatibilidade", "required": True})
+    known = [{"id": "beneficiary", "value": "other", "source": "customer"}] if beneficiary else []
+    if age is not None:
+        known.append({"id": age_field, "value": age, "source": "customer"})
+    q.update(known=known, asked=[], focus=None, fit=fit, revision=revision)
+    data["commercial_state"]["facts"] = [schedule] if schedule else []
+    return data
+
+
+def age_profile(*args, **kwargs):
+    return ReasonRequest.model_validate(age_data(*args, **kwargs))
+
+
+def turn(request, changes=(), facts=None, touched=()):
+    """Project as reasoning does: verified changes, current facts and changed kinds."""
+    q = request.qualification
+    facts = request.commercial_state.facts if facts is None else facts
+    p = project(q, facts, [Change.model_validate(c) for c in changes], changed_kinds=touched)
+    return p, decide(q, p, discovery=True)
+
+
+def fact(data):
+    return ReasonRequest.model_validate({**payload(), "commercial_state": {
+        "interest": {"course": "x"}, "facts": [data]}}).commercial_state.facts[0]
+
+
+@pytest.mark.parametrize("age_field,age", [("student_age", 14), ("age_eligible", False)])
+def test_schedule_correction_keeps_independent_age_impediment_review_p2(age_field, age):
+    # Review P2 (#43): only the schedule changed; the age verdict did not.
+    request = age_profile(age_field, age)
+    p, plan = turn(request, facts=[fact(SATURDAY)], touched={"schedule_preference"})
+    assert p.fit == "fail"
+    assert "contact_name" in p.eligible
+    assert (plan.action, plan.target, plan.phase) == ("hold", None, "identificar")
+
+
+def test_age_correction_keeps_independent_schedule_impediment_review_p2():
+    request = age_profile(age=14)
+    change = {"id": "student_age", "op": "set", "value": 19, "quote": "Ela tem 19 anos."}
+    p, plan = turn(request, [change])
+    assert (p.fit, plan.action, plan.target) == ("fail", "hold", None)
+
+
+@pytest.mark.parametrize("changes,schedule,facts,touched", [
+    # Real correction of the only proven impediment, in each direction.
+    ([{"id": "student_age", "op": "set", "value": 19, "quote": "Ela tem 19 anos."}], None, [], ()),
+    ([], NIGHT, [SATURDAY], {"schedule_preference"}),
+    # Clearing the age evidence leaves nothing that proves a fail.
+    ([{"id": "student_age", "op": "clear", "quote": "Errei a idade."}], None, [], ()),
+    # A new beneficiary invalidates every dimension tied to the student.
+    ([{"id": "beneficiary", "op": "set", "value": "other", "quote": "É para minha filha."}],
+     NIGHT, [NIGHT], ()),
+])
+def test_correcting_the_only_impediment_invalidates_fit_and_allows_one_question(
+        changes, schedule, facts, touched):
+    age = None if (schedule and not changes) else 14
+    request = age_profile(age=age, schedule=schedule,
+                          beneficiary=not changes or changes[0]["id"] != "beneficiary")
+    p, plan = turn(request, changes, [fact(f) for f in facts], set(touched))
+    assert p.fit == "unknown"
+    assert (plan.action, plan.target) == ("ask", "contact_name")
+
+
+@pytest.mark.parametrize("fit,revision", [("unknown", "r7"), ("unknown", "r8"), ("pass", "r8")])
+def test_age_without_published_rule_or_after_offer_revision_is_never_inferred_as_fail(fit, revision):
+    # No global minimum in the engine: a declared age alone never proves an impediment.
+    request = age_profile(age=14, fit=fit, revision=revision)
+    p, plan = turn(request)
+    assert (p.fit, plan.action, plan.target) == (fit, "ask", "contact_name")
+    p, plan = turn(request, facts=[fact(SATURDAY)], touched={"schedule_preference"})
+    assert (p.fit, plan.action, plan.target) == ("unknown", "ask", "contact_name")
+
+
+def test_reason_holds_without_question_after_schedule_correction_with_age_impediment():
+    out = run(age_data(age=14), facts=[{"kind": "schedule_preference", "value": "sábado de manhã",
+                            "source": "customer", "quote": "Agora só posso sábado de manhã."}])
+    update = out["qualification_update"]
+    assert (update["action"], update["target"], update["changes"]) == ("hold", None, [])
+    assert "?" not in out["response_text"]
+    assert out["state_update"]["set"][0]["value"] == "sábado de manhã"

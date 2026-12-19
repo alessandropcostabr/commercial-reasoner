@@ -17,7 +17,9 @@ FieldId = Literal[
 ]
 STATE_FIELDS = frozenset({"goal", "experience", "schedule_preference"})
 AGE_FIELDS = frozenset({"age_eligible", "student_age"})
-FIT_FIELDS = AGE_FIELDS | {"beneficiary", "schedule_preference", "constraint", "class_choice"}
+# Independent compatibility dimensions; the beneficiary underlies all of them.
+FIT_DIMENSIONS = (AGE_FIELDS, frozenset({"schedule_preference", "constraint", "class_choice"}))
+FIT_FIELDS = frozenset({"beneficiary"}).union(*FIT_DIMENSIONS)
 TOKEN = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
 PRODUCT = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]{0,63}$")]
 PHASE = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,31}$")]
@@ -271,7 +273,12 @@ def project(qualification: Qualification, facts=(), changes=(), *, changed_kinds
         and field.applies(beneficiary) is not False for field in ordered
     )
     if has_requirements and touched & FIT_FIELDS:
-        fit = "unknown"
+        # ponytail: v1 `fit` is one verdict without a reason. A fail survives while an
+        # untouched dimension keeps its evidence; the integrator recomputes next turn.
+        evidence = set(known) | {fact.kind for fact in facts if fact.source == "customer"}
+        independent = "beneficiary" not in touched and any(
+            dimension & evidence and not dimension & touched for dimension in FIT_DIMENSIONS)
+        fit = "fail" if q.fit == "fail" and independent else "unknown"
     elif not has_requirements and not unresolved:
         fit = "pass"
     if known.get("age_eligible") is False:
