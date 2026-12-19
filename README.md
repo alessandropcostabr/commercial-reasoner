@@ -28,7 +28,8 @@ history as conversational context. The Python memory package contains structured
 extraction and audit primitives for applications that need them.
 
 See the [HTTP contract](./API_CONTRACT_LATE.md) for request fields, signing,
-timeouts, and callback delivery semantics.
+timeouts, and callback delivery semantics. The [product qualification proposal](./API_QUALIFICATION_V1.md)
+describes an optional extension under review. Current releases reject these new fields.
 
 ## Business facts and safeguards
 
