@@ -34,8 +34,8 @@ from .contract import (
     build_envelope,
 )
 from .product_qualification import (
-    AGE_FIELDS, STATE_FIELDS, QualificationUpdate, decide, project,
-    qualification_question, supported_changes,
+    AFFIRMATIVE, AGE_FIELDS, HEDGED, STATE_FIELDS, QualificationUpdate, bare_reply, decide,
+    misattributed, project, qualification_question, supported_changes,
 )
 from .qualification import (
     asks_goal_question,
@@ -639,7 +639,8 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
                 f for f in _verified_facts(req, proposed)
                 if f.source == "customer" and f.evidence.quote in req.message
                 and "?" not in f.evidence.quote
-                and _flat(f.evidence.quote).rstrip(".!") not in {"sim", "nao"}
+                and bare_reply(f.evidence.quote) not in AFFIRMATIVE | HEDGED
+                and not misattributed(f.kind, f.evidence.quote, beneficiary)
                 and (f.kind not in STATE_FIELDS or f.kind in applicable)
             ]
             clear = list(proposal.clear)
@@ -681,9 +682,12 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
         )
 
     kind = proposal.kind if proposal else "blocked"
-    if _flat(req.message).rstrip(".!?") in {"sim", "nao"}:
-        # No affirmative signal may complete a field or authorize a sale.
-        blocked = blocked or p.focus is not None or not req.history or req.history[-1].role != "bot"
+    reply = bare_reply(req.message)
+    if reply in AFFIRMATIVE | HEDGED:
+        # No affirmative signal may complete a field or authorize a sale. A hedge
+        # authorizes nothing; an affirmation only answers the adjacent invitation.
+        blocked = (blocked or reply in HEDGED or p.focus is not None
+                   or not req.history or req.history[-1].role != "bot")
         kind = "factual"
     priority = ("schedule_preference" if kind == "recommendation" else
                 next((f.id for f in q.fields if f.id in AGE_FIELDS), None)
@@ -696,6 +700,9 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
                   priority=priority)
     if plan.action == "ask" and plan.target in AGE_FIELDS and (not proposal or not proposal.age_rule):
         plan = decide(q, p, blocked=True)
+    if own_choice := choice_reply(req):
+        # Annex C: a statement about the contact's own decision needs no offer source.
+        return finish(own_choice, decide(q, p, blocked=blocked, factual=True))
     req._qualification_profile = {
         "confirmed": p.confirmed, "missing": p.missing, "unresolved": p.unresolved,
         "asked": p.asked, "declined": p.declined, "focus": p.focus, "fit": p.fit,

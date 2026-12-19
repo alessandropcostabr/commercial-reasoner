@@ -8,8 +8,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Annotated, Literal
 import json
+import re
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from .bant import _plain
 
 FieldId = Literal[
     "beneficiary", "contact_name", "student_name", "age_eligible", "student_age",
@@ -20,6 +23,40 @@ AGE_FIELDS = frozenset({"age_eligible", "student_age"})
 # Independent compatibility dimensions; the beneficiary underlies all of them.
 FIT_DIMENSIONS = (AGE_FIELDS, frozenset({"schedule_preference", "constraint", "class_choice"}))
 FIT_FIELDS = frozenset({"beneficiary"}).union(*FIT_DIMENSIONS)
+# A bare reply never confirms a field. An affirmation may only authorize an
+# informative answer right after a delivered invitation; a hedge never does.
+AFFIRMATIVE = frozenset({"sim", "nao", "ok", "okay", "pode ser", "claro", "certo", "beleza",
+                         "uhum", "aham", "s", "n"})
+HEDGED = frozenset({"talvez", "acho que sim", "acho que nao", "nao sei", "sei la"})
+# Attributes of the person who will study; contact_name is the interlocutor's.
+STUDENT_FIELDS = frozenset({"student_name", "student_age", "age_eligible", "goal", "experience",
+                            "schedule_preference"})
+# ponytail: marker lists, not a parser. They only reject (fail closed); widen them when
+# a real transcript shows a missed subject.
+_FIRST_PERSON = re.compile(r"\b(?:eu|me chamo|meu nome|tenho|posso|trabalho|estudo|sou|quero|"
+                           r"prefiro|consigo|moro)\b")
+_THIRD_PERSON = re.compile(r"\b(?:ela|ele|dela|dele|filh[oa]s?|net[oa]s?|sobrinh[oa]s?|"
+                           r"entead[oa]s?|esposa|marido|irma|irmao|alun[oa]|crianca|menin[oa])\b")
+
+
+def bare_reply(text: str) -> str:
+    """Normalized text of a short reply, to compare with AFFIRMATIVE and HEDGED."""
+    return " ".join(_plain(text).split()).strip(" .!?,")
+
+
+def misattributed(field: str, quote: str, beneficiary: str | None) -> bool:
+    """The quote's grammatical subject contradicts whose attribute the field is."""
+    text = _plain(quote)
+    first, third = bool(_FIRST_PERSON.search(text)), bool(_THIRD_PERSON.search(text))
+    if field == "contact_name":
+        return third and not first
+    if field in STUDENT_FIELDS and beneficiary == "other":
+        return first and not third
+    if field in STUDENT_FIELDS and beneficiary == "self":
+        return third and not first
+    return False
+
+
 TOKEN = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
 PRODUCT = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]{0,63}$")]
 PHASE = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,31}$")]
@@ -359,8 +396,10 @@ def supported_changes(q: Qualification, proposal: TurnProposal, message: str, fa
     for change in changes:
         if not change.quote.strip() or change.quote not in message or "?" in change.quote:
             raise ValueError("invalid current evidence")
-        if change.quote.strip().casefold().rstrip(".!") in {"sim", "não", "nao"}:
-            raise ValueError("bare yes/no is inconclusive")
+        if bare_reply(change.quote) in AFFIRMATIVE | HEDGED:
+            raise ValueError("bare or hedged reply is inconclusive")
+        if misattributed(change.id, change.quote, beneficiary):
+            raise ValueError("evidence attributed to the wrong person")
         field = configured.get(change.id)
         if field is None or field.applies(beneficiary) is not True:
             raise ValueError("unconfigured or inapplicable change")
