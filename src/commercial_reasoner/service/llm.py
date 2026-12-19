@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import re
 from time import monotonic, perf_counter
@@ -45,6 +46,13 @@ _DEFAULT_BASE = "https://openrouter.ai/api/v1"
 # Modelo de producao (passo 4): pago barato, JSON confiavel, bom pt-BR. Ainda
 # sobrescrevivel por LLM_MODEL.
 _DEFAULT_MODEL = "qwen/qwen3-30b-a3b-instruct-2507"
+
+_logger = logging.getLogger("uvicorn.error.commercial_reasoner")  # mesmo logger de log_reason_decision
+
+# Modelos OpenAI de raciocinio: sem effort explicito o default do provedor (medium) recusa
+# temperature != 1 com HTTP 400. Aqui o effort e sempre "none"; gpt-4.1* o rejeita (400) e
+# fica fora da lista. Nenhum deles aceita max_tokens (so max_completion_tokens).
+_OPENAI_EFFORT_NONE = ("gpt-5.4-mini", "gpt-6-luna")
 
 _BACKOFF_SECONDS = (0.5, 1.0, 2.0)  # 1 tentativa + 3 retries
 REVIEW_TIMEOUT_SECONDS = 15
@@ -897,6 +905,58 @@ def _knowledge_off_topic(req: ReasonRequest) -> list[str] | None:
     return [i for i in dict.fromkeys(map(str, parsed["off_topic_ids"])) if i in cited]
 
 
+def _dig(obj: Any, *path: Any) -> Any:
+    """Valor aninhado ou None se qualquer passo faltar/tiver outro tipo."""
+    for step in path:
+        try:
+            obj = obj[step]
+        except (KeyError, IndexError, TypeError):
+            return None
+    return obj
+
+
+def _count(value: Any) -> int | None:
+    return value if type(value) is int else None  # ausente continua None, nunca 0
+
+
+def _safe(value: Any) -> str:
+    """Valor vindo do provedor, em uma palavra e curto, para a linha de log nao ser forjada."""
+    if value is None:
+        return "None"
+    return "".join(str(value).split())[:80] or "None"
+
+
+def _log_provider_error(req: ReasonRequest, resp: httpx.Response, model: str, host: str | None) -> None:
+    # So status e error.type/code/param: nunca prompt, resposta, message do provedor nem headers.
+    try:
+        error = _dig(resp.json(), "error")
+    except ValueError:
+        error = None
+    _logger.warning(
+        "llm_provider_error correlation_token=%s attempt=%d status=%d host=%s model=%s "
+        "error_type=%s error_code=%s error_param=%s",
+        req.correlation_token, req._attempt, resp.status_code, _safe(host), _safe(model),
+        _safe(_dig(error, "type")), _safe(_dig(error, "code")), _safe(_dig(error, "param")),
+    )
+
+
+def _log_provider_call(
+    req: ReasonRequest, resp: httpx.Response, body: Any, model: str, host: str | None, started: float,
+) -> None:
+    _logger.info(
+        "llm_call correlation_token=%s attempt=%d host=%s model=%s returned_model=%s request_id=%s "
+        "finish_reason=%s input_tokens=%s cached_tokens=%s output_tokens=%s reasoning_tokens=%s "
+        "duration_ms=%.1f",
+        req.correlation_token, req._attempt, _safe(host), _safe(model), _safe(_dig(body, "model")),
+        _safe(resp.headers.get("x-request-id")), _safe(_dig(body, "choices", 0, "finish_reason")),
+        _count(_dig(body, "usage", "prompt_tokens")),
+        _count(_dig(body, "usage", "prompt_tokens_details", "cached_tokens")),
+        _count(_dig(body, "usage", "completion_tokens")),
+        _count(_dig(body, "usage", "completion_tokens_details", "reasoning_tokens")),
+        (perf_counter() - started) * 1000,
+    )
+
+
 async def _provider_request(
     req: ReasonRequest,
     messages: list[dict],
@@ -922,9 +982,10 @@ async def _provider_request(
         "temperature": temperature,
         "response_format": {"type": "json_object"},
     }
-    if httpx.URL(base).host == "api.openai.com":
+    host = httpx.URL(base).host
+    if host == "api.openai.com":
         payload["max_completion_tokens"] = max_tokens
-        if model == "gpt-5.4-mini" or model.startswith("gpt-5.4-mini-"):
+        if any(model == name or model.startswith(f"{name}-") for name in _OPENAI_EFFORT_NONE):
             payload["reasoning_effort"] = "none"
     else:
         payload["max_tokens"] = max_tokens
@@ -933,19 +994,23 @@ async def _provider_request(
     try:
         async with asyncio.timeout(remaining), httpx.AsyncClient(timeout=90) as client:
             for attempt in range(len(_BACKOFF_SECONDS) + 1):
+                call_started = perf_counter()
                 try:
                     resp = await client.post(f"{base}/chat/completions", headers=headers, json=payload)
                     resp.raise_for_status()
                 except httpx.HTTPStatusError as exc:
                     if not _is_transient(exc.response.status_code):
+                        _log_provider_error(req, exc.response, model, host)
                         return None
                 except httpx.RequestError:
                     pass
                 else:
                     try:
-                        text = resp.json()["choices"][0]["message"]["content"]
-                    except (ValueError, KeyError, IndexError, TypeError):
-                        return ""
+                        body = resp.json()
+                    except ValueError:
+                        body = None
+                    _log_provider_call(req, resp, body, model, host, call_started)
+                    text = _dig(body, "choices", 0, "message", "content")
                     return text if isinstance(text, str) else ""
                 if attempt < len(_BACKOFF_SECONDS):
                     await asyncio.sleep(_BACKOFF_SECONDS[attempt])
