@@ -76,9 +76,15 @@ _HUMAN_REQUEST = re.compile(
 )
 
 
+_NEGATION = re.compile(r"\b(?:nao|sem|nem|nunca|jamais)\b")
+
+
 def requests_human(message: str) -> bool:
-    """Pedido explícito de atendimento humano."""
-    return bool(_HUMAN_REQUEST.search(_plain(message)))
+    """Pedido explícito de atendimento humano; negado na mesma oração não conta."""
+    text = _plain(message)
+    # ponytail: negação só na mesma oração; ampliar se surgir um caso real de dupla negação.
+    return any(not _NEGATION.search(re.split(r"[.?!,;]", text[:m.start()])[-1])
+               for m in _HUMAN_REQUEST.finditer(text))
 
 
 def requests_enrollment(message: str) -> bool:

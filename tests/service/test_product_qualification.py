@@ -976,6 +976,25 @@ def test_v1_profile_field_with_two_values_in_two_slots_fails_closed(monkeypatch)
     assert not any(c.startswith("Revise a extração") for c in calls)
 
 
+@pytest.mark.parametrize("message,human", [
+    ("Quero falar com uma pessoa.", True),
+    ("Posso falar com um atendente?", True),
+    ("Prefiro conversar com a equipe.", True),
+    ("Não quero falar com atendente.", False),
+    ("Posso fazer o curso sem falar com atendente?", False),
+    ("Nem precisa falar com a equipe, só me diga o preço.", False),
+    ("Não sei o horário. Quero falar com uma pessoa.", True),  # a negação de outra oração não anula
+])
+def test_human_request_needs_an_affirmative_clause_review_p2(message, human):
+    from commercial_reasoner.service.qualification import requests_human
+    assert requests_human(message) is human
+
+
+def test_v1_refusing_a_human_is_not_a_handoff_review_p2():
+    out = call(known_self("Não quero falar com atendente. Onde fica a escola?"), draft="Fica no centro.")
+    assert (out["outcome"], out["qualification_update"]["action"]) == ("continue", "answer")
+
+
 # --- Integração real do caminho v1: só com LLM_INTEGRATION=1, fora de CI. -----------
 # Cada turno faz 4 chamadas (extração, prova, geração, revisão), até 6 com nova tentativa.
 import os  # noqa: E402
