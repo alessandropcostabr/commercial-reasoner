@@ -1061,6 +1061,39 @@ def test_v1_draft_never_promises_a_check_or_presupposes_through_it(draft, expect
     assert not re.search(r"confirm|verific", out["response_text"].replace("informação confirmada", ""))
 
 
+def test_v1_review_calls_use_the_review_role_and_extraction_stays_basic(monkeypatch):
+    # LLM_REVIEW_MODEL / LLM_REVIEW_EFFORT apply only through role="review" (#45).
+    from commercial_reasoner.service import llm
+    roles, replies = [], iter([
+        json.dumps({"facts": [{"kind": "goal", "value": "mudar de área", "source": "customer",
+                               "quote": "Quero mudar de área."}],
+                    "changes": [], "clear": [], "kind": "discovery", "age_rule": False}),
+        '{"valid":true}',
+        '{"response_text":"O curso dura 16 semanas.","technique":"SPIN","outcome":"continue",'
+        '"commitment_category":null,"cited_item_ids":["9001"]}',
+        '{"supported":true,"asks_goal":false}',
+        '{"conflict":false,"item_ids":[]}',
+        '{"off_topic_ids":[]}',
+    ])
+
+    async def fake_provider(_req, messages, role="basic", **_kwargs):
+        roles.append((messages[0]["content"][:20], role))
+        return next(replies)
+
+    monkeypatch.setattr(llm, "_provider_request", fake_provider)
+    data = known_self("Quero mudar de área. Quanto tempo dura o curso?")
+    data["knowledge"] = [{"id": "9001", "revision": "2026-12-01T12:00:00.000000Z",
+                          "question": "Quanto tempo dura o curso?", "answer": "Dura 16 semanas."}]
+    reason(ReasonRequest.model_validate(data), llm.llm_generate, llm.llm_verify, llm.llm_extract)
+    by_prompt = dict(roles)
+    assert by_prompt["Extraia somente decl"] == "basic"
+    assert by_prompt["Revise a extração pr"] == "basic"
+    assert by_prompt["Você verifica um ras"] == "review"
+    assert by_prompt["Você confere divergê"] == "review"
+    assert by_prompt["Você classifica iten"] == "basic"  # relevância: fora do escopo de LLM_REVIEW_*
+    assert len(roles) == 6
+
+
 # --- Integração real do caminho v1: só com LLM_INTEGRATION=1, fora de CI. -----------
 # Cada turno faz 4 chamadas (extração, prova, geração, revisão), até 6 com nova tentativa.
 import os  # noqa: E402
