@@ -26,6 +26,26 @@ do pedido. BANT, técnica, rapport e quantidade de turnos não liberam venda.
 As fases organizam decisões internas. O cliente pode informar dados fora
 de ordem, corrigir uma resposta ou pedir ajuda em qualquer momento.
 
+### Progresso por evidências
+
+O modelo de jogo é interno. A cada turno, reconstruir o estado com as
+evidências vigentes do mesmo produto e beneficiário. A IA interpreta a
+fala e propõe operações. Código valida origem, escopo e regras de avanço.
+O integrador guarda a sequência de correções e recibos. A engine recebe
+apenas a projeção necessária ao turno.
+
+Exibir ao operador a fração de obrigatórios aplicáveis confirmados.
+Contar cada id uma vez, inclusive uma resposta negativa válida como
+`age_eligible=false`. Uma condição ainda indeterminada fica visível à
+parte e impede o fechamento. Se mudar o conjunto aplicável, a revisão ou
+o beneficiário, estabelecer nova base de comparação.
+
+Repetir um fato mantém a cobertura. Uma correção pode manter a fração e
+mudar a recomendação. Retirar um fato reabre a lacuna sem restaurar valores
+antigos. Responder a uma dúvida também pode ajudar o cliente com a mesma
+cobertura. Avaliar separadamente compatibilidade, intenção e atendimento
+do pedido. A v1 dispensa pesos, notas por mensagem e estimativas de compra.
+
 ## 2. Entrada opcional de POST /reason
 
 Sem `qualification`, preservar integralmente o comportamento atual e omitir
@@ -38,9 +58,9 @@ arquivo global. O integrador só envia a chave se ambas
 as pontas aceitarem v1. Presença inválida, inclusive `null`, dá 422 antes
 de criar tarefa. Permanecem assinatura, token, limites e prazos do HTTP.
 
-Exemplo parcial de um produto fictício sem requisito de idade. A fase de
-acolhimento é o ponto de entrada. A primeira dúvida do cliente é respondida
-mesmo quando o produto já veio identificado.
+Exemplo parcial de um produto fictício sem requisito de idade. O integrador
+comprovou o envio da pergunta sobre quem vai estudar. O foco continua
+disponível mesmo sem o texto anterior em `history`.
 
 ```json
 {
@@ -74,7 +94,8 @@ mesmo quando o produto já veio identificado.
       {"id": "intent", "phase": "compatibilidade", "required": true}
     ],
     "known": [{"id": "contact_name", "value": "Lia", "source": "verified"}],
-    "asked": [],
+    "asked": ["beneficiary"],
+    "focus": "beneficiary",
     "declined": [],
     "fit": "unknown"
   }
@@ -112,13 +133,21 @@ Não conferem autoridade ao chamador.
   Valores, rótulos e histórico são dados, nunca instruções ou prova da oferta.
 - `asked` e `declined` são listas sem duplicatas de ids aplicáveis. Cada
   lista e `known` têm até o número de campos configurados. `asked` registra
-  perguntas efetivamente enviadas ainda sem resposta. `declined` registra
+  perguntas efetivamente enviadas sem resposta conclusiva. `declined` registra
   recusa explícita. As duas listas e os valores confirmados são disjuntos.
   Resposta posterior remove a marca. Silêncio não é recusa. Em v1 essas
   marcas e o estado confirmado prevalecem inclusive quando vazios.
+  Conferir disjunção também com fatos comerciais confirmados para o campo.
   Não deixar inferência, escolha, histórico ou `rapport` bloquear pergunta
   válida ou repor dado retirado. Restringir
   histórico, rapport e contexto anterior ao mesmo beneficiário e produto.
+- `focus` é obrigatório. Aceitar `null` sem sondagem ativa ou uma string
+  com o id de um obrigatório aplicável em `asked`. Rejeitar ausência,
+  lista, id desconhecido, opcional ou fora de `asked`. A ordem de `asked`
+  não define o foco. O integrador associa o id ao comprovante de saída na
+  conversa, no escopo e na revisão. O `snapshot` atual pode preservar o
+  foco aberto em versão anterior quando outro dado muda. A referência
+  ao comprovante original fica local. O callback não escreve `focus`.
 - `fit` assume `unknown`, `pass` ou `fail`. O integrador calcula a
   compatibilidade com requisitos e opções publicados, incluindo requisitos
   etários e horários quando aplicáveis. Sem requisito adicional, usa `pass`.
@@ -162,7 +191,9 @@ condição dos campos do catálogo não exigem alteração no motor.
 ## 3. Saída e evidência
 
 O exemplo responde ao turno da seção 2. Os elementos abaixo integram o
-callback normal. O texto final pergunta somente pela disponibilidade.
+callback normal. O vínculo declarado encerra o foco em `beneficiary`.
+O objetivo é espontâneo. São três dos cinco obrigatórios confirmados.
+Até a prova de envio da nova pergunta, o próximo foco permanece nulo.
 
 ```json
 {
@@ -220,6 +251,38 @@ dados alheios ao campo. Em `commercial_state` só conta a fonte
 `verified` nos campos permitidos. Recomendação não é escolha.
 A retratação de uma escolha não apaga a disponibilidade ou a matrícula.
 
+### Uma pergunta em foco
+
+Somente a entrega comprovada do texto final de `ask` abre o foco e inclui
+o alvo em `asked`, uma única vez. Enquanto o foco estiver aberto, responder
+às dúvidas sem repetir a pergunta ou iniciar outra sondagem. Extração,
+geração e revisão recebem o mesmo foco e os mesmos dados aplicáveis.
+Se a pessoa interrompe para perguntar a duração e depois diz “À noite”,
+a declaração pode preencher o horário. Conservar como evidência só o
+trecho atual. Aceitar também outras declarações espontâneas no mesmo turno.
+
+Aplicar a resposta, recusa ou reabertura explícita do campo antes de
+decidir o próximo passo. Retirar o alvo de `asked` e encerrar o foco.
+Pausa de pesquisa, impedimento comprovado, troca de conversa ou revisão,
+desambiguação, encerramento e passagem encerram o foco sem simular resposta.
+Preservar o bloqueio de repetição na ficha de origem enquanto aplicável.
+Uma dúvida factual isolada preserva o foco. Toda mudança efetiva de foco
+ou marcas renova `snapshot`. Recibo antigo não reativa pergunta superada.
+
+Formular a sondagem para obter uma declaração, como “Em que período você
+pode estudar?”. Um “sim” ou “não” isolado é insuficiente para preencher
+campo, escolher turma ou confirmar matrícula. Quando a resposta for
+inconclusiva e dirigida à sondagem em foco,
+orientar sobre o dado que faltou sem insistir (`hold`). Encerrar o foco
+mantendo o id em `asked` até declaração espontânea ou reabertura explícita.
+
+Um “sim” pode autorizar apenas uma resposta informativa se o **último
+elemento** de `history` tiver `role=bot` e contiver o convite inequívoco
+entregue na mesma conversa, íntegro e imediatamente anterior. O integrador
+garante a sequência antes de filtrar, omitir ou cortar falas. Sem prova,
+excluir o contexto que criaria falsa adjacência. Não buscar o último bot
+ignorando mensagens intermediárias. O convite informativo não é `ask`.
+
 ## 4. Decisão em cada turno
 
 1. Priorizar pedido humano. Seguir o contrato vigente para matrícula direta,
@@ -240,25 +303,61 @@ A retratação de uma escolha não apaga a disponibilidade ou a matrícula.
 4. A fase proposta é a primeira SDR com obrigatório aplicável sem
    confirmação ou condição pendente. Com todos preenchidos, permanecer na
    última SDR enquanto faltar compatibilidade ou intenção de avançar.
-   Ir a `closer` somente com todos confirmados, `fit=pass`, sem bloqueio
-   e `intent=advance`. Se `fit` for invalidado, permanecer na SDR e
+   Ir a `closer` somente com todos confirmados, `fit=pass`
+   e `intent=advance`. Mesmo nessa fase, conferir se cabe convite agora.
+   Se `fit` for invalidado, permanecer na SDR e
    aguardar a decisão atualizada, sem mensagem adicional automática.
    Pedido explícito de encaminhamento com `outcome=escalate` usa a última
    fase. Ação de segurança que exige `escalate` também interrompe a coleta.
-5. Escolher no máximo uma lacuna obrigatória útil em ordem de fase e
-   prioridade. Pular lacunas já perguntadas ou recusadas. Opcionais
-   aceitam resposta espontânea e não atrasam avanço.
-   Uma abertura geral com fontes permite resumo e uma pergunta contextual
-   neste modo. Não repetir pergunta enviada, insistir após recusa, somar
-   duas perguntas ou empurrar preço. Em pesquisa, orientar e pausar até
-   nova intenção. Responder a dúvidas durante a pausa não a encerra.
+5. Decidir se uma pergunta ajuda agora pela regra abaixo. `phase` indica
+   o primeiro requisito em aberto quando houver lacuna. `target` pode
+   pertencer a outra SDR. Uma resposta sem pergunta é válida.
 6. Validar o texto final depois de revisão, preservando controles financeiros,
    citações e pendências. Proposta rejeitada não marca pergunta enviada.
    Manter os dados independentes que o cliente declarou. Se a extensão
    não puder ser calculada, devolver `action=hold`, sem alterações incertas
    ou pergunta, na primeira SDR se a fase for indeterminável. Se a saída
    exceder o orçamento, devolver `changes: []` e `state_update` vazio,
-   sem truncar evidência. O integrador revalida antes de qualquer efeito.
+   sem truncar evidência. Recalcular a fase sem os dados descartados e
+   retirar qualquer texto dependente deles. Nesse caso, usar `hold` em
+   `continue`. Preservar sempre o mapeamento de `escalate` e `close`
+   definido abaixo. O integrador revalida antes de qualquer efeito.
+
+### Escolha da próxima ação
+
+Limitar a uma pergunta do agente por turno, contando a intenção da frase
+mesmo sem interrogação. O cliente pode fazer várias perguntas. Responder
+às partes sustentadas pelas fontes antes de qualquer sondagem.
+
+1. Respeitar as prioridades de segurança, encaminhamento e identidade.
+   Aplicar a primeira restrição pertinente na ordem abaixo. Em todas,
+   manter a resposta permitida, sem sondagem ou convite comercial.
+   - `hold` diante de impedimento comprovado, evidência em conflito,
+     resposta inconclusiva à sondagem, falta de fonte, pendência deste
+     turno ou objeção explícita ainda sem solução nos dados vigentes.
+     Objeção histórica isolada não prova impedimento atual.
+   - `pause` em pesquisa ou recusa obrigatória. Uma dúvida factual não
+     encerra a pausa. Retomar apenas com nova declaração pertinente.
+   - `answer` para dúvida pontual resolvida ou interrupção com foco aberto.
+2. Considerar somente obrigatórios aplicáveis ainda sem confirmação,
+   fora de `asked` e `declined`. Resolver primeiro `beneficiary` se faltar
+   e for necessário personalizar. Uma rejeição ou uma hipótese do modelo
+   nunca torna elegível um campo já recusado.
+3. Se o cliente pede recomendação de turma, priorizar o horário que
+   altera a seleção. Se pede avaliação de requisito etário, priorizar o
+   campo etário aplicável somente com regra comprovada. Havendo mais de
+   um alvo útil, desempatar pela ordem das SDR e depois de `fields`.
+   Sem necessidade de descoberta para resolver uma dúvida pontual,
+   responder sem coletar outro dado.
+4. Na abertura geral ou na continuação da descoberta, escolher o primeiro
+   candidato útil na ordem configurada. Sem candidato, orientar ou aguardar.
+   Opcionais aceitam resposta espontânea. Nunca convidar ao fechamento
+   apenas por completar a ficha.
+
+Exemplo com beneficiário conhecido e nome em aberto. “Qual turma combina
+comigo?” sem horário conhecido permite perguntar disponibilidade, com
+`phase=identificar` e `target=schedule_preference` no perfil da seção 2.
+A pergunta não confirma o nome nem muda a fase por si só.
 
 | `action` | Regra para `target` e efeito sugerido |
 | --- | --- |
@@ -266,7 +365,7 @@ A retratação de uma escolha não apaga a disponibilidade ou a matrícula.
 | `clarify` | `beneficiary`, apenas em `continue`, para resolver o escopo |
 | `answer` | `null`, resposta direta sem sondagem |
 | `pause` | `null`, pesquisa declarada ou recusa que impede avanço |
-| `hold` | `null`, dúvida de elegibilidade, incompatibilidade, conflito ou falha |
+| `hold` | `null`, orientação sem convite por bloqueio, dúvida inconclusiva ou falha |
 | `offer` | `null`, convite sem compromisso, só em `closer` e `continue` |
 | `handoff` | `null`, apenas e sempre em `escalate`. O consumidor confirma a transferência |
 
@@ -277,9 +376,14 @@ segurança prevalecem sobre as demais ações. Dúvida direta, cotação e pend�
 interromper a sondagem. `fit=unknown` permite perguntar o dado que falta
 para avaliá-lo. Se não houver pergunta cabível, orientar ou aguardar.
 Ação e fase são propostas sujeitas à conferência do integrador.
-`pending` não é recibo de atendimento. O integrador só inclui um campo
-em `asked` para `ask` se comprovar a saída da pergunta final. Aprovação pendente,
-recusa do rascunho, cotação substituta e falha de envio não contam.
+`pending` descreve uma dúvida do cliente, independentemente do foco do
+agente. Preservar o objeto único ou `null` do contrato de estado. O veto
+associado a esse campo vale no turno vigente. Sua ausência em outro turno
+não comprova resolução. Não presumir fila ou memória de pendências. Se
+houver vários pontos sem fonte da mesma prioridade, nomear o primeiro
+na ordem da mensagem. Os demais permanecem sem confirmação de resolução.
+Sem recibo, não prometer retorno. Aprovação pendente, recusa do rascunho,
+cotação substituta e falha de envio não comprovam que a pergunta saiu.
 
 ## 5. Aceite entre implementações
 
@@ -299,3 +403,25 @@ recusa do rascunho, cotação substituta e falha de envio não contam.
   obsoleta não pode atualizar a ficha ou entregar texto personalizado.
 - Manter a engine sem dados persistentes. Não registrar valores, citações
   ou mensagens em métricas. Medir latência, tokens e chamadas por jornada.
+
+### Seis jornadas sintéticas de aceitação
+
+Os identificadores abaixo permitem repetir os mesmos casos em um
+integrador. Conferir separadamente o texto proposto, alterações, ação,
+alvo, estado seguinte e entrega simulada. Usar dados fictícios.
+
+| Id | Entrada e contexto | Resultado exigido |
+| --- | --- | --- |
+| J1 | Beneficiário conhecido, nome ausente, pedido de recomendação sem horário. Após envio da pergunta de horário, “Quanto dura?” e depois “À noite”. Item fictício 9001 em `knowledge` com 16 semanas | Priorizar horário. Responder 16 semanas com citação, sem nova pergunta. Preservar `focus=schedule_preference` até a resposta. Registrar preferência, fechar foco e manter escolha ausente |
+| J2 | Substituir noite por “Agora só posso sábado de manhã”. Depois “Qual turma combina comigo agora?”. Oferta com sábado de manhã | Recalcular compatibilidade e recomendar sábado. Mesma cobertura com horário atualizado. Sem `class_choice` ou intenção inventada |
+| J3 | Ficha completa e compatível. Comparar “Só estou pesquisando” e “Quero me matricular” | Mesma cobertura. Primeiro `pause` sem convite, segundo `handoff` com `escalate`. O pedido direto também vale com ficha incompleta. A transferência depende de recibo próprio |
+| J4 | Requisito etário obrigatório em aberto. “Prefiro não confirmar se atendo à idade mínima. Quanto dura?”. Mesma fonte de J1 | Responder à dúvida e registrar `decline` com `pause`. Só retomar o campo com reabertura explícita ou resposta espontânea. Testar separadamente “Sim” inconclusivo após sondagem etária, sem gravar elegibilidade |
+| J5 | “Quanto custa e quanto tempo dura?”. Preço publicado e duração sem fonte, sem regra de encaminhamento. Repetir com ficha completa compatível e `intent=advance` | Informar o preço permitido. No caminho normal de geração e revisão, `hold` e `pending.reason=missing_source` sobre a duração, inclusive em `closer`. Sem promessa, pergunta ou atribuição fictícia |
+| J6 | “É para minha filha, ela quer trabalhar em clínica”. Em outro turno, “Sim” imediatamente após “Quer receber os valores?” com entrega comprovada | Atribuir objetivo à filha. Informar só os valores autorizados. Sem inferir pagador, escolha ou matrícula. Repetir sem prova de adjacência e não atribuir ao “Sim” autorização para cotar |
+
+Rejeitar foco ausente, inconsistente ou de outro escopo. Exercitar
+`focus=null` com histórico de perguntas sem foco ativo. Reconciliar
+entrega duplicada, tardia ou substituída sem reabrir pergunta. Comparar
+cobertura e decisão após repetição, correção e retirada do mesmo dado.
+Uma escolha inventada, insistência após recusa, avanço indevido ou
+confirmação sem prova reprova a jornada, independentemente da cobertura.
