@@ -505,7 +505,7 @@ def _llm_extract_qualification(req: ReasonRequest) -> list[dict]:
     facts = parsed.pop("facts")
     if not isinstance(facts, list) or len(facts) > 10 or not all(
         isinstance(f, dict) and set(f) == {"kind", "value", "source", "quote"}
-        and isinstance(f["quote"], str) for f in facts
+        and isinstance(f["kind"], str) and isinstance(f["quote"], str) for f in facts
     ):
         return []
     # A quoted question is never a declaration; the engine would drop it anyway.

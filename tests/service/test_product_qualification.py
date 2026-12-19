@@ -995,6 +995,21 @@ def test_v1_refusing_a_human_is_not_a_handoff_review_p2():
     assert (out["outcome"], out["qualification_update"]["action"]) == ("continue", "answer")
 
 
+@pytest.mark.parametrize("kind", [["goal"], {"id": "goal"}, 7])
+def test_v1_fact_kind_must_be_text_before_normalization_review_p2(monkeypatch, kind):
+    from commercial_reasoner.service import llm
+    calls = _scripted(monkeypatch, [
+        json.dumps({"facts": [{"kind": kind, "value": "trabalhar", "source": "customer", "quote": "Quero trabalhar."}],
+                    "changes": [], "clear": [], "kind": "discovery", "age_rule": False}),
+        '{"response_text":"Entendi.","technique":"SPIN","outcome":"continue","commitment_category":null}',
+        '{"supported":true,"asks_goal":false}',
+    ])
+    out = json.loads(serialize(reason(ReasonRequest.model_validate(known_self("Quero trabalhar.")),
+                                      llm.llm_generate, llm.llm_verify, llm.llm_extract)))
+    assert (out["qualification_update"]["changes"], out["qualification_update"]["action"]) == ([], "hold")
+    assert not any(c.startswith("Revise a extração") for c in calls)
+
+
 # --- Integração real do caminho v1: só com LLM_INTEGRATION=1, fora de CI. -----------
 # Cada turno faz 4 chamadas (extração, prova, geração, revisão), até 6 com nova tentativa.
 import os  # noqa: E402
