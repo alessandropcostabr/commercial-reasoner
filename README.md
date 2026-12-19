@@ -28,6 +28,28 @@ with the status, model, and `error.type`/`code`/`param`; each successful call
 logs `llm_call` with the returned model, request id, `finish_reason`, and
 token usage. Both go to the `uvicorn.error.commercial_reasoner` logger.
 
+Optionally, the review calls (draft review and source-conflict check) can use their
+own model and reasoning effort; every other call keeps `LLM_MODEL` and is sent
+exactly as before. Without these variables nothing changes.
+
+- `LLM_REVIEW_MODEL` (default: `LLM_MODEL`): model for review calls only.
+- `LLM_REVIEW_EFFORT` (default: unset; `none`, `low` or `medium`): on
+  `api.openai.com`, review calls send this `reasoning_effort`, omit `temperature`
+  (the API rejects it with effort other than `none`) and use
+  `max_completion_tokens=2048` instead of 96/120, because reasoning tokens count
+  against that limit (measured maximum: 150 in `low`, 520 in `medium`). `none` is
+  the same as unset. Only models with an effort profile (`gpt-5.4-mini`,
+  `gpt-6-luna` and dated snapshots) accept `low`/`medium`; with any other model,
+  such as `gpt-4.1*`, or an unknown value, the service fails closed: `/reason`
+  answers 503 and logs `llm_config_invalid`. On other hosts (for example
+  OpenRouter) the review model applies, the effort is ignored and
+  `llm_review_effort_ignored` is logged once.
+- A review response with `finish_reason=length` is never read as a verdict: the
+  review is treated as unavailable (same path as a timeout) and
+  `llm_review_truncated` is logged.
+- `llm_call` and `llm_provider_error` now carry `role=review|basic` and the
+  `effort` sent (`None` when the field is not sent), never prompts or customer data.
+
 The HTTP engine is stateless. The caller owns conversation state, the verified
 business facts, and durable processing of callbacks. The engine accepts bounded
 history as conversational context. The Python memory package contains structured

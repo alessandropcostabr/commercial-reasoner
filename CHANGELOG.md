@@ -2,6 +2,16 @@
 
 ## Em revisão
 
+- Modelo e esforço de raciocínio só para o revisor (revisão do rascunho e conferência
+  de conflito de fontes): `LLM_REVIEW_MODEL` (padrão: `LLM_MODEL`) e
+  `LLM_REVIEW_EFFORT` (`none`, `low` ou `medium`; padrão: ausente). Sem as variáveis, o
+  payload não muda. Na OpenAI, com `low`/`medium` a revisão envia `reasoning_effort`, omite
+  `temperature` e usa `max_completion_tokens=2048` (o raciocínio consome o limite). Effort
+  em modelo sem esse perfil (ex.: `gpt-4.1*`) ou valor inválido recusa o serviço (503 +
+  `llm_config_invalid`). Em host compatível o effort é ignorado com aviso.
+- Resposta do revisor com `finish_reason=length` vira revisão indisponível (log
+  `llm_review_truncated`), nunca aprovação nem reprovação.
+- `llm_call` e `llm_provider_error` passam a registrar `role` (`review` ou `basic`) e `effort`.
 - No endpoint direto da OpenAI, `gpt-6-luna` (e seus snapshots) envia
   `reasoning_effort: "none"`, como `gpt-5.4-mini`. `gpt-4.1*` continua sem esse
   campo. Provedores compatíveis (OpenRouter) não mudam.
