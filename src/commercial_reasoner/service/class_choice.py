@@ -88,6 +88,7 @@ def accepts_choice(req: ReasonRequest, fact: CommercialFact) -> bool:
     wanted = _slots(label[1])
     offered = _offers(req)
     evidence = _statements(fact.evidence.quote)
+    refusals = []
     # A última decisão na mensagem prevalece, mesmo que o extrator cite a primeira.
     for statement in reversed(_statements(req.message)):
         if _RETRACT.fullmatch(statement):
@@ -96,6 +97,7 @@ def accepts_choice(req: ReasonRequest, fact: CommercialFact) -> bool:
             refused = _slots(rejected[1])
             if refused <= wanted or wanted <= refused:
                 return False
+            refusals.append(refused)
             continue
         if _REFERENCE.fullmatch(statement):
             return statement in evidence and len(offered) == 1 and wanted <= offered[0]
@@ -106,10 +108,15 @@ def accepts_choice(req: ReasonRequest, fact: CommercialFact) -> bool:
         if statement not in evidence:
             return False
         selected = _slots(match[1])
+        if any(r <= selected or selected <= r for r in refusals):
+            return False
         if pick and wanted <= selected:
-            # O valor pode resumir a escolha dita por extenso, desde que não
-            # designe também outra turma da oferta anterior.
-            return all(selected <= slot for slot in offered if wanted <= slot)
+            # Um valor resumido exige oferta anterior em que identifique uma única
+            # turma, a mesma que o cliente nomeou por extenso.
+            options = [slot for slot in offered if wanted <= slot]
+            if not options:
+                return selected == wanted
+            return len(options) == 1 and selected <= options[0]
         # Dia isolado precisa de oferta anterior. Só uma opção compatível
         # permite completar o período que o cliente deixou implícito.
         options = [slot for slot in offered if selected <= slot]

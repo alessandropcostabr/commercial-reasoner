@@ -224,7 +224,8 @@ TWO_WEDNESDAYS = "Temos a turma de quarta de manhã e a de quarta à noite."
 @pytest.mark.parametrize("offer,value,accepted", [
     ("Turma de quarta à noite.", "turma de quarta", True),
     (OPTIONS, "turma de quarta", True),
-    (None, "turma de quarta", True),
+    (None, "turma de quarta", False),  # resumo sem oferta que o identifique
+    (None, "turma de quarta à noite", True),
     (TWO_WEDNESDAYS, "turma de quarta", False),  # o resumo designaria duas turmas
     (TWO_WEDNESDAYS, "turma de quarta à noite", True),
     (OPTIONS, "turma de sábado", False),
@@ -242,4 +243,24 @@ def test_valor_resumido_nao_ignora_recusa_posterior():
     quote = "Escolho a turma de quarta à noite."
     req = _request(quote + " Não quero a turma de quarta.", OPTIONS)
     out = reason(req, extract=lambda _: [_proposal(quote, "turma de quarta")])
+    assert out.state_update["set"] == []
+
+
+TWO_EVENINGS = ("Temos a turma de quarta à noite, das 19h às 20h "
+                "e a de quarta à noite, das 21h às 22h.")
+
+
+@pytest.mark.parametrize("value", ["turma de quarta", "turma da noite", "turma de quarta à noite"])
+def test_escolha_sem_opcao_unica_na_oferta_nao_vira_escolha_review_pr40(value):
+    quote = "Escolho a turma de quarta à noite."
+    req = _request(quote, TWO_EVENINGS)
+    out = reason(req, extract=lambda _: [_proposal(quote, value)])
+    assert out.state_update["set"] == []
+
+
+@pytest.mark.parametrize("value", ["turma de quarta", "turma da noite", "turma de quarta à noite"])
+def test_recusa_posterior_vale_contra_a_selecao_completa_review_pr40(value):
+    quote = "Escolho a turma de quarta à noite."
+    req = _request(quote + " Não quero a turma de quarta.", OPTIONS)
+    out = reason(req, extract=lambda _: [_proposal(quote, value)])
     assert out.state_update["set"] == []
