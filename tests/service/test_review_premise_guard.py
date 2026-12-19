@@ -89,3 +89,33 @@ def test_reason_falls_back_to_the_engine_notice_after_two_invented_classes(monke
                  _L.llm_verify)
     assert "quarta" not in out.response_text
     assert out.outcome is Outcome.CONTINUE and calls == []
+
+
+@pytest.mark.parametrize("draft", ["Preciso confirmar se há turmas à noite.",
+                                   "Vou verificar se existe turma aos sábados de manhã.",
+                                   "Preciso confirmar se temos turma na quarta à noite."])
+def test_existence_check_is_not_a_premise_review_p2(monkeypatch, draft):
+    calls = _provider(monkeypatch)
+    assert _L.llm_verify(_request(), draft).supported is True
+    assert len(calls) == 1
+
+
+def _fact(source, value, quote):
+    return {"kind": "schedule_preference", "value": value, "source": source,
+            "evidence": {"where": "current_conversation", "quote": quote, "on": "2026-12-18"}}
+
+
+def test_customer_fact_quote_grounds_the_schedule_review_p2(monkeypatch):
+    calls = _provider(monkeypatch)
+    req = _request(message="E as vagas?", commercial_state={"interest": {"course": "x"}, "facts": [
+        _fact("customer", "estudar em horário noturno", "Só posso estudar na quarta à noite.")]})
+    assert _L.llm_verify(req, "Preciso confirmar se a turma de quarta à noite tem vagas.").supported is True
+    assert len(calls) == 1
+
+
+def test_inferred_fact_does_not_ground_the_schedule_review_p2(monkeypatch):
+    calls = _provider(monkeypatch)
+    req = _request(message="E as vagas?", commercial_state={"interest": {"course": "x"}, "facts": [
+        {**_fact("engine_inference", "turma de quarta à noite", "essa mesmo"), "kind": "class_choice"}]})
+    assert _L.llm_verify(req, "Preciso confirmar se a turma de quarta à noite tem vagas.").supported is False
+    assert calls == []
