@@ -1010,6 +1010,39 @@ def test_v1_fact_kind_must_be_text_before_normalization_review_p2(monkeypatch, k
     assert not any(c.startswith("Revise a extração") for c in calls)
 
 
+@pytest.mark.parametrize("second,action", [
+    ('{"response_text":"Tudo bem, Lia.","technique":"SPIN","outcome":"continue","commitment_category":null}',
+     "pause"),
+    ('{"response_text":"","technique":"SPIN","outcome":"continue","commitment_category":null}', "hold"),
+])
+def test_v1_empty_declarative_text_is_not_a_technical_escalation(monkeypatch, second, action):
+    # Real model (gpt-6-luna, ~10% of J3 turns): "response_text":"" with outcome continue on a
+    # research pause turned into escalate/handoff, i.e. a researching lead sent to the final phase.
+    from commercial_reasoner.service import llm
+    quote = "Só estou pesquisando por enquanto."
+    _scripted(monkeypatch, [
+        json.dumps({"facts": [], "changes": [{"id": "intent", "op": "set", "value": "research", "quote": quote}],
+                    "clear": [], "kind": "discovery", "age_rule": False}),
+        '{"valid":true}',
+        '{"response_text":"","technique":"SPIN","outcome":"continue","commitment_category":null}',
+        second,
+        '{"supported":true,"asks_goal":false}',
+    ])
+    out = json.loads(serialize(reason(ReasonRequest.model_validate(full(quote, intent=None)),
+                                      llm.llm_generate, llm.llm_verify, llm.llm_extract)))
+    assert (out["outcome"], out["qualification_update"]["action"]) == ("continue", action)
+    assert out["qualification_update"]["changes"][0]["value"] == "research"
+
+
+@pytest.mark.parametrize("raw", ['{"response_text":null,"outcome":"continue"}', '{"outcome":"continue"}',
+                                 '{"response_text":"","outcome":"escalate"}', "sem json"])
+def test_v1_invalid_generation_still_escalates(monkeypatch, raw):
+    from commercial_reasoner.service import llm
+    _scripted(monkeypatch, [raw])
+    req = ReasonRequest.model_validate(known_self("Onde fica a escola?"))
+    assert llm.llm_generate(req)["outcome"] == "escalate"
+
+
 # --- Integração real do caminho v1: só com LLM_INTEGRATION=1, fora de CI. -----------
 # Cada turno faz 4 chamadas (extração, prova, geração, revisão), até 6 com nova tentativa.
 import os  # noqa: E402

@@ -687,6 +687,12 @@ def llm_generate(req: ReasonRequest) -> GeneratedTurn:
     # Respostas explícitas de escalonamento continuam válidas. Só marcamos como
     # inválida a mesma falta de estrutura ou de texto que já leva ao fallback.
     data = _extract_json(raw)
+    if (req.qualification is not None and data is not None and data.get("response_text") == ""
+            and str(data.get("outcome", "")).lower() == "continue" and not data.get("pending_topic")):
+        # V1 drafts are declarative only; the catalog adds any question. An explicit empty
+        # draft is "nothing to add", not a broken output, so it must not become a handoff.
+        log_reason_decision(req, "generation", "generation_empty", started)
+        return GeneratedTurn(response_text="", outcome=Outcome.CONTINUE)
     parsed = _parse_generated(raw, data)
     response_text = data.get("response_text") if data is not None else None
     usable = isinstance(response_text, str) and response_text.strip()
