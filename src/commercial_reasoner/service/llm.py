@@ -94,7 +94,7 @@ _CLOCK = re.compile(r"\b([01]?\d|2[0-3])\s*(?:h|:\d\d)")
 # Turma tratada como existente ("se a turma de quarta à noite inclui..."); "se há turmas à
 # noite" pergunta pela existência e fica com o revisor.
 _DEFINITE_CLASS = re.compile(
-    r"\b(?:a|na|da|pela|essa|nessa|dessa|esta|nesta|desta|sua) turma\b([^.,;:!?]{0,40})"
+    r"\b(?:a|na|da|pela|essa|nessa|dessa|esta|nesta|desta|sua) turma\b([^.,;!?]{0,40})"
 )
 
 

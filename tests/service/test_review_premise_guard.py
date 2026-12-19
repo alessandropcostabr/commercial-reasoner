@@ -119,3 +119,12 @@ def test_inferred_fact_does_not_ground_the_schedule_review_p2(monkeypatch):
         {**_fact("engine_inference", "turma de quarta à noite", "essa mesmo"), "kind": "class_choice"}]})
     assert _L.llm_verify(req, "Preciso confirmar se a turma de quarta à noite tem vagas.").supported is False
     assert calls == []
+
+
+@pytest.mark.parametrize("draft", ["Preciso confirmar se a turma das 19:00 tem vagas.",
+                                   "Preciso confirmar se a turma das 19h tem vagas."])
+def test_clock_time_in_a_definite_class_is_checked_review_p2(monkeypatch, draft):
+    calls = _provider(monkeypatch)
+    assert _L.llm_verify(_request(), draft).supported is False and calls == []
+    assert _L.llm_verify(_request(OFFER_WITHOUT_PRACTICE + " Turmas às 19:30."), draft).supported is True
+    assert len(calls) == 1
