@@ -30,6 +30,8 @@ from pydantic import (
     model_validator,
 )
 
+from .product_qualification import Qualification, QualificationUpdate, TurnProposal, STATE_FIELDS, decide, project
+
 # Namespace fixo para uuid5 -> event_id deterministico por correlation_token.
 # Deterministico = idempotente: um retry do LATE (mesmo token) produz o MESMO
 # event_id, entao o ledger global do LATE deduplica em vez de duplicar (L41).
@@ -219,6 +221,9 @@ class ReasonRequest(StrictContractModel):
     _retry_reason: Literal["experience", "goal", "unsupported", "schedule"] | None = PrivateAttr(default=None)
     _provider_deadline: float | None = PrivateAttr(default=None)
     _attempt: int = PrivateAttr(default=1)
+    _qualification_proposal: TurnProposal | None = PrivateAttr(default=None)
+    _qualification_plan: QualificationUpdate | None = PrivateAttr(default=None)
+    _qualification_profile: dict = PrivateAttr(default_factory=dict)
     _state_facts: list[CommercialFact] = PrivateAttr(default_factory=list)
     # Itens que a fala da tentativa atual citou, fora os que o gerador apontou
     # em conflito: é a única evidência de knowledge que o revisor vê.
@@ -242,6 +247,34 @@ class ReasonRequest(StrictContractModel):
     # Lista (mesmo vazia) liga a chave `knowledge` do envelope; ausente ou null
     # mantém o contrato anterior byte a byte.
     knowledge: list[KnowledgeItem] | None = Field(default=None, max_length=5)
+
+    qualification: Qualification | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @model_validator(mode="after")
+    def qualification_context(self):
+        if "qualification" not in self.model_fields_set:
+            return self
+        q = self.qualification
+        if q is None:
+            raise ValueError("qualification must be an object")
+        if not {"history", "contact_context", "commercial_state", "playbook"} <= self.model_fields_set:
+            raise ValueError("qualification requires explicit context")
+        if self.contact_context is None or self.commercial_state is None or self.playbook is None:
+            raise ValueError("qualification requires non-null context")
+        if not (self.commercial_state.interest.course or "").strip():
+            raise ValueError("qualification requires a product interest")
+        if len(self.history) + sum(len(c.turns) for c in self.contact_context.other_conversations) > 6:
+            raise ValueError("qualification history exceeds six turns")
+        beneficiary = next((item.value for item in q.known if item.id == "beneficiary"), None)
+        applicable = {field.id for field in q.fields if field.applies(beneficiary) is True}
+        facts = [fact.kind for fact in self.commercial_state.facts if fact.kind in STATE_FIELDS]
+        if not set(facts) <= applicable or len(set(facts)) != len(facts):
+            raise ValueError("qualification state facts must be configured, applicable and unique")
+        confirmed = {fact.kind for fact in self.commercial_state.facts
+                     if fact.kind in STATE_FIELDS and fact.source == "customer"}
+        if confirmed.intersection(q.asked + q.declined):
+            raise ValueError("confirmed fact cannot be asked or declined")
+        return self
 
     @field_validator("knowledge")
     @classmethod
@@ -324,6 +357,7 @@ class ResponseEnvelope(BaseModel):
     pending: Optional[dict] = None
     # Só com knowledge no request: [{id, revision, use: support|conflict}].
     knowledge_citations: Optional[list] = None
+    qualification_update: QualificationUpdate | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 def make_event_id(correlation_token: str) -> str:
@@ -344,9 +378,31 @@ def build_envelope(
     state_update: Optional[dict] = None,
     pending: Optional[dict] = None,
     knowledge_citations: Optional[list] = None,
+    qualification_update: QualificationUpdate | None = None,
     now: Optional[datetime] = None,
 ) -> ResponseEnvelope:
     ts = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    if req.qualification is not None:
+        q = req.qualification
+        if qualification_update is None:
+            qualification_update = decide(
+                q, project(q, req.commercial_state.facts), outcome=outcome.value,
+                blocked=True,
+            )
+        if qualification_update.identity() != q.identity():
+            raise ValueError("qualification response identity mismatch")
+        if outcome == Outcome.ESCALATE and (qualification_update.action != "handoff"
+                or qualification_update.phase != q.phases[-1].id):
+            raise ValueError("qualification handoff mismatch")
+        if outcome != Outcome.ESCALATE and qualification_update.action == "handoff":
+            raise ValueError("qualification handoff requires escalate")
+        if outcome == Outcome.CLOSE and qualification_update.action != "answer":
+            raise ValueError("qualification close requires answer")
+        stage = req.stage
+        if state_update is None:
+            state_update = {"set": [], "clear": []}
+    elif qualification_update is not None:
+        raise ValueError("qualification response requires qualification request")
     return ResponseEnvelope(
         event_id=make_event_id(req.correlation_token),
         timestamp=ts,
@@ -361,6 +417,7 @@ def build_envelope(
         state_update=state_update,
         pending=pending,
         knowledge_citations=knowledge_citations,
+        qualification_update=qualification_update,
     )
 
 
@@ -375,8 +432,15 @@ def serialize(envelope: ResponseEnvelope) -> bytes:
     absent = {"state_update", "pending"} if envelope.state_update is None else set()
     if envelope.knowledge_citations is None:
         absent.add("knowledge_citations")
+    if envelope.qualification_update is None:
+        absent.add("qualification_update")
+    data = envelope.model_dump(mode="json", exclude=absent)
+    if envelope.qualification_update is not None:
+        data["qualification_update"] = envelope.qualification_update.model_dump(
+            mode="json", exclude_unset=True,
+        )
     return json.dumps(
-        envelope.model_dump(mode="json", exclude=absent),
+        data,
         separators=(",", ":"),
         ensure_ascii=False,
     ).encode("utf-8")
