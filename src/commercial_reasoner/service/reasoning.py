@@ -144,10 +144,20 @@ _FORWARD_PROMISE = re.compile(
 )
 
 
-def _without_forward_promise(text: str) -> str:
+def _without_forward_promise(text: str, pattern: re.Pattern = _FORWARD_PROMISE) -> str:
     """Tira frases que prometem encaminhar: no caminho continue, ninguém encaminha."""
     sentences = re.split(r"(?<=[.!?])\s+", text.strip())
-    return " ".join(s for s in sentences if s and not _FORWARD_PROMISE.search(_plain(s)))
+    return " ".join(s for s in sentences if s and not pattern.search(_plain(s)))
+
+
+# V1: a draft never promises to check. Only the engine writes the missing-source notice, and
+# "preciso confirmar se a turma de quarta..." smuggles an unsourced premise past the reviewer.
+_V1_PROMISE = re.compile(
+    _FORWARD_PROMISE.pattern
+    + r"|\b(?:preciso|vou|vamos|irei|posso|devo|precisamos) (?:\w+ )?"
+      r"(?:confirmar|verificar|checar|conferir|consultar|perguntar)\b"
+    + r"|\b(?:confirmo|verifico|checo|consulto)\b"
+)
 
 
 _TOPIC_FILLER = {
@@ -751,7 +761,7 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
         if "?" in draft:
             req._retry_reason = "unsupported"
             continue
-        draft = _without_forward_promise(draft)
+        draft = _without_forward_promise(draft, _V1_PROMISE)
         if final_plan.action == "ask":
             draft = " ".join(filter(None, (draft, qualification_question(
                 final_plan.target, p.confirmed.get("beneficiary")))))

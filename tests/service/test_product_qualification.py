@@ -1,6 +1,7 @@
 """Qualification v1 contract and controlled multi-turn decisions, no provider calls."""
 import copy
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -1041,6 +1042,23 @@ def test_v1_invalid_generation_still_escalates(monkeypatch, raw):
     _scripted(monkeypatch, [raw])
     req = ReasonRequest.model_validate(known_self("Onde fica a escola?"))
     assert llm.llm_generate(req)["outcome"] == "escalate"
+
+
+@pytest.mark.parametrize("draft,expected", [
+    ("O curso é presencial. Preciso confirmar se a turma de quarta à noite inclui aulas práticas.",
+     "O curso é presencial."),
+    ("O curso é presencial. Vou verificar com a equipe quantas horas de prática ele tem.", "O curso é presencial."),
+    ("Preciso confirmar com a equipe quantas horas de aula prática o curso tem.", None),
+])
+def test_v1_draft_never_promises_a_check_or_presupposes_through_it(draft, expected):
+    # Real reviewer (gpt-6-luna) approved these 10/10 although they presuppose practice hours or
+    # a Wednesday class absent from the source. On v1 only the engine writes the missing-source notice.
+    out = call(known_self("O curso tem aula prática?"), draft=draft)
+    if expected:
+        assert out["response_text"] == expected
+    else:
+        assert out["qualification_update"]["action"] == "hold"
+    assert not re.search(r"confirm|verific", out["response_text"].replace("informação confirmada", ""))
 
 
 # --- Integração real do caminho v1: só com LLM_INTEGRATION=1, fora de CI. -----------
