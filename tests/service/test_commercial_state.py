@@ -316,7 +316,7 @@ def test_topico_da_propria_mensagem_e_cortado_em_120_pontos_de_codigo():
 
 
 def test_escolha_de_turma_do_history_e_descartada():
-    history = [{"role": "user", "text": "quero a turma de sábado"}, {"role": "bot", "text": "Certo."}]
+    history = [{"role": "user", "text": "quero a turma de sábado"}, {"role": "bot", "text": "E a turma de quarta?"}]
     proposed = [
         {"kind": "class_choice", "value": "sábado", "source": "customer", "quote": "quero a turma de sábado"},
         {"kind": "class_choice", "value": "quarta", "source": "engine_inference", "quote": "essa mesmo"},

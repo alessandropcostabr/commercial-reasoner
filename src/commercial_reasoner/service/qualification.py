@@ -157,6 +157,13 @@ _HOUR_DETAIL = re.compile(r"\d|\bhorarios?\b")
 _DAY_PERIOD = re.compile(r"\b(?:dias?|noites?|manhas?|tardes?|sabados?|domingos?|segundas?|tercas?|quartas?|quintas?|sextas?)\b")
 
 
+def mentions_schedule(message: str) -> bool:
+    """Sinal de assunto para o prompt. Não comprova horário, preferência ou escolha."""
+    text = _plain(message)
+    return bool(_SCHEDULE_WORD.search(text) or _DAY_PERIOD.search(text)
+                or re.search(r"\b(?:escala|disponibilidade|agenda)\b", text))
+
+
 def _asks_schedule(sentence: str, known_hours: bool = True) -> bool:
     question = _plain(sentence)
     if not known_hours and _HOUR_DETAIL.search(question) and not _DAY_PERIOD.search(question):
