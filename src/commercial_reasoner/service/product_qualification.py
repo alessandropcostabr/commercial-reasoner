@@ -31,12 +31,13 @@ HEDGED = frozenset({"talvez", "acho que sim", "acho que nao", "nao sei", "sei la
 # Attributes of the person who will study; contact_name is the interlocutor's.
 STUDENT_FIELDS = frozenset({"student_name", "student_age", "age_eligible", "goal", "experience",
                             "schedule_preference"})
-# ponytail: marker lists, not a parser. They only reject (fail closed); widen them when
-# a real transcript shows a missed subject.
-_FIRST_PERSON = re.compile(r"\b(?:eu|me chamo|meu nome|tenho|posso|trabalho|estudo|sou|quero|"
-                           r"prefiro|consigo|moro)\b")
-_THIRD_PERSON = re.compile(r"\b(?:ela|ele|dela|dele|filh[oa]s?|net[oa]s?|sobrinh[oa]s?|"
-                           r"entead[oa]s?|esposa|marido|irma|irmao|alun[oa]|crianca|menin[oa])\b")
+# ponytail: subject markers, not a parser. They only reject (fail closed); widen them when
+# a real transcript shows a missed subject. A relative named as a complement
+# ("babá de uma criança") is not a subject: only pronouns or a clause-initial relative are.
+_FIRST_PERSON = re.compile(r"\b(?:eu|me chamo|meu nome|tenho|posso|sou|quero|prefiro|consigo|moro)\b")
+_THIRD_PERSON = re.compile(
+    r"\b(?:ela|ele)\b|(?:^|[.;!?,]\s*)(?:(?:a|o|minha|meu)\s+)?"
+    r"(?:filh[oa]|net[oa]|sobrinh[oa]|entead[oa]|esposa|marido|irma|irmao|alun[oa])\b")
 
 
 def bare_reply(text: str) -> str:
@@ -398,7 +399,8 @@ def supported_changes(q: Qualification, proposal: TurnProposal, message: str, fa
             raise ValueError("invalid current evidence")
         if bare_reply(change.quote) in AFFIRMATIVE | HEDGED:
             raise ValueError("bare or hedged reply is inconclusive")
-        if misattributed(change.id, change.quote, beneficiary):
+        # Decline, reopen and clear are the interlocutor's acts on the collection.
+        if change.op == "set" and misattributed(change.id, change.quote, beneficiary):
             raise ValueError("evidence attributed to the wrong person")
         field = configured.get(change.id)
         if field is None or field.applies(beneficiary) is not True:

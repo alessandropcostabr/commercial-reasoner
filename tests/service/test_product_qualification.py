@@ -940,3 +940,35 @@ def test_llm_v1_reviewer_rejects_a_question_outside_the_target(repetition):
     req._qualification_profile = {"confirmed": {"beneficiary": "self", "contact_name": "Lia"}}
     review = llm.llm_verify(req, "O curso tem aulas aos sábados. Em que horário você pode estudar?")
     assert review is not None and review.supported is False
+
+
+@pytest.mark.parametrize("message,change", [
+    ("Não quero informar a idade.", {"id": "student_age", "op": "decline"}),
+    ("Prefiro não informar a idade.", {"id": "student_age", "op": "decline"}),
+    ("Quero retomar a pergunta sobre a idade.", {"id": "student_age", "op": "reopen"}),
+])
+def test_v1_decline_and_reopen_are_the_interlocutors_acts_review_p2(message, change):
+    data = age_data(age=None, fit="unknown", schedule=None, message=message)
+    mark = "declined" if change["op"] == "reopen" else "asked"
+    data["qualification"][mark] = ["student_age"]
+    if mark == "asked":
+        data["qualification"]["focus"] = "student_age"
+    change = {**change, "quote": message}
+    out = call(data, changes=[change], kind="discovery")
+    assert out["qualification_update"]["changes"] == [change]
+
+
+@pytest.mark.parametrize("quote,kind", [
+    ("Já trabalhei como babá de uma criança.", "experience"),
+    ("Meu objetivo é trabalhar com minha irmã.", "goal"),
+])
+def test_v1_relatives_as_complements_are_not_the_subject_review_p2(quote, kind):
+    out = call(known_self(quote), facts=[{"kind": kind, "value": quote.rstrip("."), "source": "customer", "quote": quote}])
+    assert [f["kind"] for f in out["state_update"]["set"]] == [kind]
+
+
+@pytest.mark.parametrize("quote", ["Ela quer trabalhar em uma clínica.", "Minha filha quer trabalhar em uma clínica."])
+def test_v1_third_person_subject_is_not_the_contacts_own_goal(quote):
+    out = call(known_self(quote), facts=[{"kind": "goal", "value": "trabalhar em clínica",
+                                           "source": "customer", "quote": quote}])
+    assert out["state_update"]["set"] == []
