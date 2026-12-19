@@ -643,6 +643,14 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
                 and (f.kind not in STATE_FIELDS or f.kind in applicable)
             ]
             clear = list(proposal.clear)
+            # Annex C: only an explicit retraction in the current message removes a choice.
+            retracted = retracts_choice(req.message)
+            if "class_choice" in clear and not retracted:
+                raise ValueError("choice clear requires an explicit retraction")
+            if (retracted and "class_choice" not in clear
+                    and any(f.kind == "class_choice" for f in original_facts)
+                    and not any(f.kind == "class_choice" for f in verified)):
+                clear.append("class_choice")
             if (any(kind not in {f.kind for f in original_facts} for kind in clear)
                     or any(kind in STATE_FIELDS and kind not in applicable for kind in clear)
                     or set(clear).intersection(f.kind for f in verified)
@@ -693,6 +701,11 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
         "asked": p.asked, "declined": p.declined, "focus": p.focus, "fit": p.fit,
     }
     canonical = canonical_from_mapping(req.grounded_facts.model_dump())
+    # Annex A: the question and the sources, not the drafts, prove a missing duration.
+    duration_question = req.knowledge is not None and bool(
+        _COURSE_DURATION.fullmatch(_flat(req.message).rstrip("?.! ")))
+    missing_duration = duration_question and not _possible_duration(req)
+    vetoes = 0
     for attempt in range(2):
         req._attempt = attempt + 1
         req._qualification_plan = plan
@@ -721,6 +734,11 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
         else:
             final_plan = plan
         req._qualification_plan = final_plan
+        if topic and duration_question and not conflict:
+            # A partial draft never accompanies the notice; a source hint is no proof.
+            if missing_duration:
+                return finish(_DURATION_NOTICE, final_plan, topic=req.message.strip())
+            return finish(_QUALIFIED_HOLD, final_plan)
         # The model supplies declarative text only. The catalog supplies the single
         # allowed solicitation. The reviewer sees the exact resulting text.
         if "?" in draft:
@@ -742,8 +760,11 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
                 return finish(notice, final_plan, Outcome.CONTINUE, gen, topic)
         if draft and len(draft) <= 4000 and verify is not None:
             review = verify(req, draft)
+            vetoes += review is not None and not review.supported
             if review is not None and review.supported:
                 return finish(" ".join(filter(None, (draft, notice if topic else ""))),
                               final_plan, outcome, gen, topic)
         req._retry_reason = "unsupported"
+    if vetoes == 2 and missing_duration and not req.knowledge:
+        return finish(_DURATION_NOTICE, decide(q, p, blocked=True), topic=req.message.strip())
     return finish(_QUALIFIED_HOLD, decide(q, p, blocked=True))

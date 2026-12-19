@@ -416,3 +416,101 @@ def test_reason_holds_without_question_after_schedule_correction_with_age_impedi
     assert (update["action"], update["target"], update["changes"]) == ("hold", None, [])
     assert "?" not in out["response_text"]
     assert out["state_update"]["set"][0]["value"] == "sábado de manhã"
+
+
+# Anexos A/B/C também valem no caminho v1.
+CHOICE = {"kind": "class_choice", "value": "turma de sábado de manhã", "source": "customer",
+          "evidence": {"where": "current_conversation", "quote": "Escolho a de sábado de manhã.",
+                       "on": "2026-12-18"}}
+RETRACTION = "Calma, eu ainda não escolhi nenhuma turma."
+
+
+def known_self(message, facts=(), **extra):
+    data = payload(message)
+    data["qualification"].update(
+        known=[*data["qualification"]["known"], {"id": "beneficiary", "value": "self", "source": "customer"}],
+        asked=[], focus=None)
+    data["commercial_state"]["facts"] = list(facts)
+    data.update(extra)
+    return data
+
+
+@pytest.mark.parametrize("message,accepted", [
+    ("Escolho a turma de sábado de manhã.", True),
+    ("Escolhi a turma de quarta.", False),  # valor diverge da turma aceita
+    ("Só posso estudar no sábado de manhã.", False),  # disponibilidade não é escolha
+])
+def test_v1_choice_requires_acceptance_annex_b(message, accepted):
+    data = known_self(message, history=[{"role": "bot", "text": "Recomendo a turma de sábado de manhã."}])
+    value = "turma de sábado de manhã"
+    out = run(data, facts=[{"kind": "class_choice", "value": value, "source": "customer",
+                            "quote": message}], kind="factual")
+    assert [f["value"] for f in out["state_update"]["set"]] == ([value] if accepted else [])
+
+
+@pytest.mark.parametrize("clear", [[], ["class_choice"]])
+def test_v1_explicit_retraction_clears_only_the_choice_annex_c(clear):
+    out = run(known_self(RETRACTION, [NIGHT, CHOICE]), kind="factual", clear=clear)
+    assert out["state_update"] == {"set": [], "clear": ["class_choice"]}
+    assert out["qualification_update"]["action"] == "answer"
+
+
+def test_v1_choice_clear_without_retraction_in_message_is_rejected_annex_c():
+    out = run(known_self("Qual turma combina comigo?", [NIGHT, CHOICE]), kind="recommendation",
+              clear=["class_choice"])
+    assert out["state_update"] == {"set": [], "clear": []}
+    assert out["qualification_update"]["action"] == "hold"
+
+
+DURATION = "Quanto tempo dura o curso?"
+
+
+def test_v1_missing_duration_after_two_vetoes_is_a_pending_without_promise_annex_a():
+    out = run(known_self(DURATION, playbook="", knowledge=[]), kind="factual", supported=False)
+    assert out["pending"] == {"topic": DURATION.rstrip("?"), "reason": "missing_source"}
+    assert out["response_text"] == "Ainda não tenho a duração confirmada para este curso."
+    assert (out["qualification_update"]["action"], out["outcome"]) == ("hold", "continue")
+
+
+@pytest.mark.parametrize("playbook,knowledge", [
+    ("O curso dura 16 semanas.", []),  # indício na fonte: dois vetos não provam a falta
+    ("", None),  # sem consulta à base, nada comprova a lacuna
+])
+def test_v1_two_vetoes_do_not_prove_a_missing_duration_annex_a(playbook, knowledge):
+    extra = {"playbook": playbook, **({"knowledge": knowledge} if knowledge is not None else {})}
+    out = run(known_self(DURATION, **extra), kind="factual", supported=False)
+    assert out["pending"] is None
+    assert "?" not in out["response_text"]
+
+
+def test_v1_generator_topic_on_duration_with_source_hint_is_not_a_pending_annex_a():
+    out = run(known_self(DURATION, playbook="O curso dura 16 semanas.", knowledge=[]),
+              kind="factual", draft="", pending="duração do curso")
+    assert out["pending"] is None
+    assert out["qualification_update"]["action"] == "hold"
+
+
+def test_v1_best_class_uses_schedule_comparison_in_generation_and_review(monkeypatch):
+    from commercial_reasoner.service import llm
+    calls = []
+    replies = iter([
+        json.dumps({"changes": [], "facts": [], "clear": [], "kind": "recommendation", "age_rule": False}),
+        '{"valid":true}',
+        '{"response_text":"A turma de sábado de manhã combina com sua rotina.","technique":"SPIN",'
+        '"outcome":"continue","commitment_category":null}',
+        '{"supported":true,"asks_goal":false}',
+    ])
+
+    async def fake_provider(_req, messages, **_kwargs):
+        calls.append(messages)
+        return next(replies)
+
+    monkeypatch.setattr(llm, "_provider_request", fake_provider)
+    data = known_self("Qual turma combina comigo agora?", [SATURDAY])
+    out = json.loads(serialize(reason(ReasonRequest.model_validate(data),
+                                      llm.llm_generate, llm.llm_verify, llm.llm_extract)))
+    assert len(calls) == 4
+    assert "horários do playbook" in " ".join(m["content"] for m in calls[2] if m["role"] == "system")
+    assert "indicação de horário" in calls[3][0]["content"]
+    assert out["state_update"] == {"set": [], "clear": []}  # recomendação não é escolha
+    assert out["qualification_update"]["target"] != "schedule_preference"
