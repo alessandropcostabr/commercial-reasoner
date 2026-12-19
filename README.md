@@ -20,7 +20,13 @@ the contract without a model call.
 
 For the direct OpenAI API, set `LLM_BASE_URL=https://api.openai.com/v1`,
 `LLM_MODEL=gpt-5.4-mini-2026-03-17`, and supply an OpenAI project key in
-`LLM_API_KEY`. Both generation and review use this configuration.
+`LLM_API_KEY`. Both generation and review use this configuration. On this
+host, `gpt-5.4-mini` and `gpt-6-luna` (and dated snapshots) are sent with
+`reasoning_effort: "none"`, which keeps `temperature` valid. A non-transient
+provider error (HTTP 400, 401, 403, 404) is logged as `llm_provider_error`
+with the status, model, and `error.type`/`code`/`param`; each successful call
+logs `llm_call` with the returned model, request id, `finish_reason`, and
+token usage. Both go to the `uvicorn.error.commercial_reasoner` logger.
 
 The HTTP engine is stateless. The caller owns conversation state, the verified
 business facts, and durable processing of callbacks. The engine accepts bounded
