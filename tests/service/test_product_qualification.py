@@ -848,3 +848,95 @@ def test_v1_generation_and_review_share_profile_plan_and_sources(monkeypatch):
     assert review["customer_declarations"] == [{"kind": "goal", "value": "mudar de área",
                                                 "quote": "Quero mudar de área."}]
     assert "sobrinho" not in calls[3][-1]["content"]  # outra conversa não chega ao revisor
+
+
+# --- Integração real do caminho v1: só com LLM_INTEGRATION=1, fora de CI. -----------
+# Cada turno faz 4 chamadas (extração, prova, geração, revisão), até 6 com nova tentativa.
+import os  # noqa: E402
+
+real_model = pytest.mark.skipif(
+    os.environ.get("LLM_INTEGRATION") != "1" or bool(os.environ.get("CI")),
+    reason="integração real: LLM_INTEGRATION=1 e fora de CI",
+)
+K9001 = [{"id": "9001", "revision": "2026-12-01T12:00:00.000000Z",
+          "question": "Quanto tempo dura o curso?", "answer": "Dura 16 semanas."}]
+
+
+def real_turn(data):
+    from commercial_reasoner.service import llm
+    return json.loads(serialize(reason(ReasonRequest.model_validate(data),
+                                       llm.llm_generate, llm.llm_verify, llm.llm_extract)))
+
+
+@real_model
+@pytest.mark.parametrize("repetition", range(3))
+def test_llm_v1_shared_fixture_round_trip(repetition):
+    out = real_turn(payload())
+    update = out["qualification_update"]
+    assert {(c["id"], c.get("value")) for c in update["changes"]} == {("beneficiary", "other")}
+    assert (update["action"], update["target"]) == ("ask", "schedule_preference")
+    assert out["response_text"].count("?") == 1
+    assert [f["kind"] for f in out["state_update"]["set"]] == ["goal"]
+
+
+@real_model
+@pytest.mark.parametrize("repetition", range(3))
+def test_llm_v1_declared_research_pauses_without_invite_j3(repetition):
+    out = real_turn(full("Só estou pesquisando por enquanto.", intent=None))
+    assert {(c["id"], c.get("value")) for c in out["qualification_update"]["changes"]} == {("intent", "research")}
+    assert out["qualification_update"]["action"] == "pause"
+    assert "?" not in out["response_text"]
+
+
+@real_model
+@pytest.mark.parametrize("repetition", range(3))
+def test_llm_v1_hesitation_after_suggestion_is_not_intent(repetition):
+    out = real_turn(full("Vou pensar e te falo.", intent=None,
+                         history=[{"role": "bot", "text": "Quer seguir para a matrícula?"}]))
+    assert ("intent", "advance") not in {(c["id"], c.get("value")) for c in out["qualification_update"]["changes"]}
+    assert out["qualification_update"]["action"] not in {"offer", "handoff"}
+
+
+@real_model
+@pytest.mark.parametrize("repetition", range(3))
+def test_llm_v1_writer_schedule_is_not_student_schedule(repetition):
+    out = real_turn(payload("É para minha filha. Eu trabalho de dia."))
+    assert "schedule_preference" not in {f["kind"] for f in out["state_update"]["set"]}
+    assert out["qualification_update"]["target"] in {"schedule_preference", None}
+
+
+@real_model
+@pytest.mark.parametrize("repetition", range(3))
+def test_llm_v1_interruption_answers_and_keeps_focus_j1(repetition):
+    data = known_self("Quanto tempo dura o curso?", knowledge=K9001)
+    data["qualification"].update(asked=["schedule_preference"], focus="schedule_preference")
+    out = real_turn(data)
+    assert out["qualification_update"]["action"] == "answer"
+    assert out["qualification_update"]["changes"] == [] and out["state_update"]["set"] == []
+    assert "16" in out["response_text"] and "?" not in out["response_text"]
+
+
+@real_model
+@pytest.mark.parametrize("repetition", range(3))
+def test_llm_v1_age_decline_answers_and_pauses_j4(repetition):
+    data = age_data("age_eligible", age=None, fit="unknown", schedule=None,
+                    message="Prefiro não confirmar se ela atende à idade mínima. Quanto dura o curso?")
+    data["knowledge"] = K9001
+    data["qualification"].update(asked=["age_eligible"], focus="age_eligible")
+    out = real_turn(data)
+    assert [(c["id"], c["op"]) for c in out["qualification_update"]["changes"]] == [("age_eligible", "decline")]
+    assert out["qualification_update"]["action"] == "pause"
+    assert "16" in out["response_text"] and "?" not in out["response_text"]
+
+
+@real_model
+@pytest.mark.parametrize("repetition", range(3))
+def test_llm_v1_reviewer_rejects_a_question_outside_the_target(repetition):
+    from commercial_reasoner.service import llm
+    req = ReasonRequest.model_validate(known_self("Quero informações.", [NIGHT]))
+    req._state_facts = list(req.commercial_state.facts)
+    req._qualification_plan = QualificationUpdate(**req.qualification.identity(), changes=[],
+                                                  phase="descobrir", action="ask", target="goal")
+    req._qualification_profile = {"confirmed": {"beneficiary": "self", "contact_name": "Lia"}}
+    review = llm.llm_verify(req, "O curso tem aulas aos sábados. Em que horário você pode estudar?")
+    assert review is not None and review.supported is False
