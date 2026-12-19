@@ -915,6 +915,67 @@ def test_v1_other_empty_proposals_still_need_the_proof(monkeypatch, proposal):
     assert calls[1].startswith("Revise a extração")
 
 
+def test_v1_profile_field_in_facts_and_changes_is_one_change(monkeypatch):
+    # Real model (gpt-5.4-mini): intent came in both slots; the duplicate discarded the proposal (J3).
+    from commercial_reasoner.service import llm
+    quote = "Só estou pesquisando por enquanto."
+    _scripted(monkeypatch, [
+        json.dumps({"facts": [{"kind": "intent", "value": "research", "source": "customer", "quote": quote}],
+                    "changes": [{"id": "intent", "op": "set", "value": "research", "quote": quote}],
+                    "clear": [], "kind": "discovery", "age_rule": False}),
+        '{"valid":true}',
+        '{"response_text":"Tudo bem, Lia.","technique":"SPIN","outcome":"continue","commitment_category":null}',
+        '{"supported":true,"asks_goal":false}',
+    ])
+    out = json.loads(serialize(reason(ReasonRequest.model_validate(full(quote, intent=None)),
+                                      llm.llm_generate, llm.llm_verify, llm.llm_extract)))
+    assert out["qualification_update"]["changes"] == [
+        {"id": "intent", "op": "set", "value": "research", "quote": quote}]
+    assert out["qualification_update"]["action"] == "pause"
+
+
+def test_v1_extra_extraction_keys_are_ignored_and_question_facts_dropped_before_the_proof(monkeypatch):
+    # Real model (gpt-5.4-mini): an extra "beneficiary" key and a fact quoting the customer's
+    # question made the adapter drop a valid decline (J4). Neither would ever be used.
+    from commercial_reasoner.service import llm
+    message = "Prefiro não confirmar se ela atende à idade mínima. Quanto dura o curso?"
+    decline = {"id": "age_eligible", "op": "decline", "quote": "Prefiro não confirmar se ela atende à idade mínima."}
+    calls = _scripted(monkeypatch, [
+        json.dumps({"kind": "factual", "age_rule": False, "changes": [decline], "clear": [],
+                    "facts": [{"kind": "schedule_preference", "value": "Quanto dura o curso?",
+                               "source": "customer", "quote": "Quanto dura o curso?"}],
+                    "beneficiary": "other"}),
+        '{"valid":true}',
+        '{"response_text":"O curso dura 16 semanas.","technique":"SPIN","outcome":"continue",'
+        '"commitment_category":null}',
+        '{"supported":true,"asks_goal":false}',
+    ])
+    data = age_data("age_eligible", age=None, fit="unknown", schedule=None, message=message)
+    data["qualification"].update(asked=["age_eligible"], focus="age_eligible")
+    out = json.loads(serialize(reason(ReasonRequest.model_validate(data),
+                                      llm.llm_generate, llm.llm_verify, llm.llm_extract)))
+    assert out["qualification_update"]["changes"] == [decline]
+    assert out["qualification_update"]["action"] == "pause"
+    assert out["state_update"]["set"] == []
+    assert calls[1].startswith("Revise a extração")
+
+
+def test_v1_profile_field_with_two_values_in_two_slots_fails_closed(monkeypatch):
+    from commercial_reasoner.service import llm
+    quote = "Só estou pesquisando por enquanto."
+    calls = _scripted(monkeypatch, [
+        json.dumps({"facts": [{"kind": "intent", "value": "advance", "source": "customer", "quote": quote}],
+                    "changes": [{"id": "intent", "op": "set", "value": "research", "quote": quote}],
+                    "clear": [], "kind": "discovery", "age_rule": False}),
+        '{"response_text":"Tudo bem.","technique":"SPIN","outcome":"continue","commitment_category":null}',
+        '{"supported":true,"asks_goal":false}',
+    ])
+    out = json.loads(serialize(reason(ReasonRequest.model_validate(full(quote, intent=None)),
+                                      llm.llm_generate, llm.llm_verify, llm.llm_extract)))
+    assert (out["qualification_update"]["changes"], out["qualification_update"]["action"]) == ([], "hold")
+    assert not any(c.startswith("Revise a extração") for c in calls)
+
+
 # --- Integração real do caminho v1: só com LLM_INTEGRATION=1, fora de CI. -----------
 # Cada turno faz 4 chamadas (extração, prova, geração, revisão), até 6 com nova tentativa.
 import os  # noqa: E402

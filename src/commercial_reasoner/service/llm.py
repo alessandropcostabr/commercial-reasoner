@@ -463,7 +463,8 @@ _QUALIFICATION_EXTRACTION = (
     "declarar o valor ou operação; uma pergunta, hipótese, recomendação ou sim/não "
     "isolado não confirma nada. Não transforme escolha sugerida em class_choice. "
     "Atribua os dados à pessoa correta (interlocutor ou aluno). Se houver troca ou "
-    "dúvida de beneficiário use clarify e não escreva fatos. goal, experience, "
+    "dúvida de beneficiário use clarify e não escreva fatos; declarar o beneficiário numa "
+    "ficha sem beneficiary não é troca. goal, experience, "
     "schedule_preference só em facts/clear e decline/reopen em changes. "
     "constraint, class_choice, objection em facts. Não recupere valor do histórico; "
     "o foco comprova a pergunta que foi entregue, mesmo se estiver fora do histórico. "
@@ -495,20 +496,29 @@ def _llm_extract_qualification(req: ReasonRequest) -> list[dict]:
         ], temperature=0, max_tokens=tokens, time_limit=REVIEW_TIMEOUT_SECONDS))
 
     raw = ask(_QUALIFICATION_EXTRACTION, data, 1400)
+    keys = ("facts", "changes", "clear", "kind", "age_rule")
     parsed = _extract_json(raw) if raw else None
-    if not parsed or set(parsed) != {"facts", "changes", "clear", "kind", "age_rule"}:
+    if not parsed or not set(keys) <= set(parsed):
         return []
+    # Extra top-level keys are never read, so they are dropped rather than failing the turn.
+    parsed = {key: parsed[key] for key in keys}
     facts = parsed.pop("facts")
     if not isinstance(facts, list) or len(facts) > 10 or not all(
-        isinstance(f, dict) and set(f) == {"kind", "value", "source", "quote"} for f in facts
+        isinstance(f, dict) and set(f) == {"kind", "value", "source", "quote"}
+        and isinstance(f["quote"], str) for f in facts
     ):
         return []
+    # A quoted question is never a declaration; the engine would drop it anyway.
+    facts = [f for f in facts if "?" not in f["quote"]]
     # Models put profile fields (beneficiary, intent...) in facts: same declaration, wrong slot.
     # Moved before the proof, so the proof and every change guard still judge them.
     profile = {f.id for f in req.qualification.fields} - STATE_FIELDS
     if isinstance(parsed["changes"], list):
+        # The same set in both slots counts once; a different value is a duplicate and fails closed.
+        same = [(c.get("id"), c.get("op"), c.get("value")) for c in parsed["changes"] if isinstance(c, dict)]
         parsed["changes"] += [{"id": f["kind"], "op": "set", "value": f["value"], "quote": f["quote"]}
-                              for f in facts if f["kind"] in profile]
+                              for f in facts if f["kind"] in profile
+                              and (f["kind"], "set", f["value"]) not in same]
     facts = [f for f in facts if f["kind"] not in profile]
     try:
         proposal = TurnProposal.model_validate(parsed)
