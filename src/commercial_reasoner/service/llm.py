@@ -82,6 +82,46 @@ def _is_transient(status: int) -> bool:
 _SOUL_EXAMPLES_MARKER = "## Fatos do curso"
 
 # Sem playbook do par, esses atributos não têm fonte no contrato.
+# Frase declarativa em que o atendente diz que vai/precisa checar algo ("Preciso confirmar se...").
+_CHECK_SENTENCE = re.compile(
+    r"\b(?:preciso|precisamos|vou|vamos|irei|iremos|devo|devemos) (?:\w+ )?"
+    r"(?:confirmar|verificar|checar|conferir|consultar)\b"
+)
+# ponytail: só dia da semana e período; atributo do curso ("horas de aula prática") fica com
+# o revisor, porque decidir se a frase pressupõe ou pergunta exige semântica.
+_SCHEDULE_WORD = re.compile(r"\b(?:segunda|terca|quarta|quinta|sexta|sabado|domingo|manha|tarde|noite)s?\b")
+_CLOCK = re.compile(r"\b([01]?\d|2[0-3])\s*(?:h|:\d\d)")
+
+
+def _schedule_words(text: str) -> set[str]:
+    plain = _plain(text)
+    words = {w.rstrip("s") for w in _SCHEDULE_WORD.findall(plain)}
+    for hour in map(int, _CLOCK.findall(plain)):
+        words.add("manha" if hour < 12 else "tarde" if hour < 18 else "noite")
+    return words
+
+
+def _invented_schedule_check(req: ReasonRequest, draft: str) -> bool:
+    """Frase de checagem que cita dia ou período que ninguém trouxe: turma inventada.
+
+    Fontes: mensagem e falas do cliente, estado comercial e fontes da oferta. A fala do
+    bot não conta, senão uma turma inventada antes se perpetua.
+    """
+    checks = [s for s in re.split(r"(?<=[.!?])\s+", draft.strip())
+              if not s.rstrip().endswith("?") and _CHECK_SENTENCE.search(_plain(s))]
+    cited = set().union(*map(_schedule_words, checks)) if checks else set()
+    if not cited:
+        return False
+    sources = [req.message, req.playbook or "",
+               req.grounded_facts.model_dump_json() if req.grounded_facts else "",
+               *(t.text for t in req.history if t.role == "user"),
+               *(f"{f.value}" for f in (req.commercial_state.facts if req.commercial_state else ())),
+               *(t.text for c in (req.contact_context.other_conversations if req.contact_context else ())
+                 for t in c.turns if t.role == "user"),
+               *(f"{i.question} {i.answer}" for i in req.knowledge or ())]
+    return not cited <= set().union(*map(_schedule_words, sources))
+
+
 _UNVERIFIED_OFFER_CLAIM = re.compile(
     r"\b(?:temos|oferecemos) (?:turmas?|aulas?) (?:feitas? |voltadas? )?(?:para|pra)\b"
     r"|\b(?:curso|formacao|aulas?|turmas?) (?:e|sao|sera|serao) (?:presencia(?:l|is)|online|a distancia)\b"
@@ -644,6 +684,10 @@ def llm_verify(req: ReasonRequest, draft: str) -> ReplyReview | None:
     # Sem playbook nem item citado, a afirmação de oferta não tem fonte possível.
     if not req.playbook and not req._cited_items and _UNVERIFIED_OFFER_CLAIM.search(_plain(draft)):
         log_reason_decision(req, "review", "claim_guard_block", started)
+        return ReplyReview(supported=False, asks_goal=False)
+    # "Preciso confirmar se a turma de quarta à noite..." embute uma turma sem fonte.
+    if _invented_schedule_check(req, draft):
+        log_reason_decision(req, "review", "check_premise_block", started)
         return ReplyReview(supported=False, asks_goal=False)
     # Item já apontado fora do assunto neste turno: reprova sem consultar o modelo de novo,
     # porque a conferência oscila e uma segunda tentativa não pode ganhar no sorteio.
