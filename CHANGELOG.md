@@ -13,7 +13,10 @@
   dia e horário em frases separadas da mesma fonte ("Dia: quarta. Horário: 19h.") também: tudo o
   que está lá chega ao revisor, inclusive uma combinação inexistente. Nunca se cruzam fontes
   nem itens. O cliente pode repetir o pedido ("a turma que você pediu") e a pergunta de
-  existência ("se há turma à noite") continua indo ao revisor. Limite: só dia, período,
+  existência ("se há turma à noite") continua indo ao revisor. Dia abreviado ("seg e qua") ou
+  numerado ("2ª e 4ª feira") conta como o nome do dia só em contexto de dia (lista, faixa,
+  "feira" ou horário ao lado); uma faixa de horário cobre os períodos do início até antes do
+  fim ("das 8h às 17h" é manhã e tarde), e o relógio é só o início. Limite: só dia, período,
   relógio e código, em frase de checagem declarativa; afirmação direta e atributos do curso
   seguem com o revisor.
 - Modelo e esforço de raciocínio só para o revisor (revisão do rascunho e conferência

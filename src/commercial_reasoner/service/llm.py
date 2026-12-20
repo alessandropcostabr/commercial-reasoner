@@ -94,8 +94,8 @@ _HM = r"(?:h\d{0,2}|:\d\d)"
 _SLOT_TOKEN = re.compile(
     r"\b(?P<day>(?:segunda|terca|quarta|quinta|sexta|sabado|domingo)s?)\b"
     r"|\b(?P<period>(?:manha|tarde|noite)s?)\b"
-    # faixa "19h às 22h" / "19-22h": só o início é uma turma; o fim não entra.
-    rf"|\b(?P<range>\d{{1,2}})(?:\s*{_HM})?\s*(?:as|a|ate|-)\s*\d{{1,2}}\s*{_HM}"
+    # faixa "19h às 22h" / "19-22h": só o início é o relógio; os períodos vão até antes do fim.
+    rf"|\b(?P<range>(?P<s>\d{{1,2}})(?:\s*{_HM})?\s*(?:as|a|ate|-)\s*(?P<e>\d{{1,2}})\s*{_HM})"
     rf"|\b(?P<clock>\d{{1,2}})\s*{_HM}"
 )
 _CLASS_CODE = re.compile(r"^\s*(?:(?:codigo|cod|id|numero|n|no)\.?\s+)?([a-z0-9]+(?:-[a-z0-9]+)*)\b")
@@ -110,11 +110,25 @@ _CUSTOMER_REQUEST = re.compile(r"\bque (?:voce|vc|o senhor|a senhora)\b")
 
 
 _WEEK = ("segunda", "terca", "quarta", "quinta", "sexta", "sabado", "domingo")
+_ABBR = ("seg", "ter", "qua", "qui", "sex", "sab", "dom")
+_LINK = r"\s*(?:,|e|a|ate|ou)\s*"
+_ORD = r"[2-7](?:[ªº]|a\b)?"
+_AT_TIME = r"(?=\s*,?\s*(?:as?\s+)?(?:\d{1,2}\s*(?:h|:\d\d)|manha|tarde|noite))"
 _DAY_RANGE = re.compile(rf"\b({'|'.join(_WEEK)})(?:-feira)?\s+(?:a|ate)\s+({'|'.join(_WEEK)})(?:-feira)?\b")
+# Dia numerado ("2ª e 4ª feira") e abreviado ("seg e qua") só em contexto de dia: lista ou faixa
+# de dias, "feira" ou dia colado a um horário. "ter" verbo e "2ª parcela" ficam como estão.
+_NUMBERED = re.compile(
+    rf"\b{_ORD}(?:{_LINK}{_ORD})*\s*-?\s*feiras?\b|\b[2-7][ªº](?:{_LINK}[2-7][ªº])+|\b[2-7][ªº]{_AT_TIME}")
+_ABBR_LIST = re.compile(rf"\b(?:{'|'.join(_WEEK + _ABBR)})\b\.?(?:{_LINK}(?:{'|'.join(_WEEK + _ABBR)})\b\.?)+")
+_ABBR_TIME = re.compile(rf"\b(?:{'|'.join(a for a in _ABBR if a != 'ter')})\b\.?{_AT_TIME}")
 
 
-def _expand_day_ranges(plain: str) -> str:
-    """"segunda a sexta" vale para cada dia entre os dois."""
+def _days_text(plain: str) -> str:
+    """Normaliza dia numerado/abreviado para o nome e expande "segunda a sexta"."""
+    plain = _NUMBERED.sub(lambda m: re.sub(r"\s*-?\s*feiras?\b", "", re.sub(
+        r"[2-7](?:[ªº]|a\b)?", lambda d: _WEEK[int(d[0][0]) - 2], m[0])), plain)
+    plain = _ABBR_LIST.sub(lambda m: re.sub(rf"\b({'|'.join(_ABBR)})\b\.?", lambda d: _WEEK[_ABBR.index(d[1])], m[0]), plain)
+    plain = _ABBR_TIME.sub(lambda m: _WEEK[_ABBR.index(m[0].strip(".").strip())], plain)
     return _DAY_RANGE.sub(lambda m: " ".join(_WEEK[_WEEK.index(m[1]):_WEEK.index(m[2]) + 1]) or m[0], plain)
 
 
@@ -126,20 +140,22 @@ def _tokens(chunk: str) -> list[tuple]:
     """Dias (D) e horários (T) em ordem; "à noite, às 19h" (compatíveis e vizinhos) vale um T."""
     out = []
     for m in _SLOT_TOKEN.finditer(chunk):
-        kind, value = m.lastgroup, m.group(m.lastgroup)
+        kind = m.lastgroup
         if kind == "day":
-            out.append(("D", {value.rstrip("s")}, set(), set()))
+            out.append(("D", {m[kind].rstrip("s")}, set(), set()))
         elif kind == "period":
-            out.append(("T", set(), {value.rstrip("s")}, set()))
-        elif int(value) <= 23:
-            out.append(("T", set(), set(), {int(value)}))
+            out.append(("T", set(), {m[kind].rstrip("s")}, set()))
+        elif int(m["s"] or m["clock"]) <= 23:
+            start = int(m["s"] or m["clock"])
+            span = {_period_of(h) for h in range(start, int(m["e"] or 0))}
+            out.append(("T", set(), span, {start}))
         else:
             continue
         a, b = out[-2:] if len(out) > 1 else out * 2
-        ps, cs = a[2] | b[2], a[3] | b[3]
-        if (out[1:] and a[0] == b[0] == "T" and ps and cs and not (a[2] and b[2])
-                and not (a[3] and b[3]) and {_period_of(h) for h in cs} <= ps):
-            out[-2:] = [("T", set(), ps, cs)]
+        pure, clocked = (a, b) if not a[3] else (b, a)
+        if (out[1:] and a[0] == b[0] == "T" and bool(a[3]) != bool(b[3])
+                and _period_of(min(clocked[3])) in pure[2]):
+            out[-2:] = [("T", set(), a[2] | b[2], a[3] | b[3])]
     return out
 
 
@@ -167,7 +183,7 @@ def _options(text: str) -> list[dict]:
     opção frouxa, sem se misturar com as completas nem com outra fonte. Código em linha sem dia
     nem horário (título) vale para a fonte toda; em frase completa, só para as opções dela."""
     options, partial, title = [], [], set()
-    for chunk in re.split(r"(?<=[.;!?])\s+|\n+", _expand_day_ranges(_plain(text))):
+    for chunk in re.split(r"(?<=[.;!?])\s+|\n+", _days_text(_plain(text))):
         complete, found = _chunk_options(chunk)
         if complete:
             options += found
@@ -189,7 +205,7 @@ def _cited_slots(sentence: str) -> list[dict]:
         first = _CLASS_CODE.match(fragment)
         code = first.group(1) if first and re.search(r"\d", first.group(1)) and not re.fullmatch(
             r"\d{1,2}(?:h\d{0,2})?", first.group(1)) else None
-        options = _chunk_options(fragment)[1] or ([_option([], [])] if code else [])
+        options = _chunk_options(_days_text(fragment))[1] or ([_option([], [])] if code else [])
         slots += [{**o, "code": code and code.replace("-", "")} for o in options]
     return slots
 

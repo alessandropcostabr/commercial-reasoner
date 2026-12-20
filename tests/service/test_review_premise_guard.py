@@ -197,6 +197,31 @@ def _check(slot):
     ("Dia: sábado.\nQuarta às 9h.", "de sábado às 9h", False),  # incompleta não se mistura com completa
     ("Aulas de segunda a sexta, às 19h.", "de quarta às 19h", True),
     ("Aulas de segunda-feira a quarta-feira, às 19h.", "de quinta às 19h", False),
+    # dia abreviado ou numerado, só em contexto de dia (lista, faixa, "feira" ou horário ao lado)
+    ("Seg e qua, 19h às 22h.", "de quarta à noite", True),
+    ("Quarta 19h.", "de qua à noite", True),  # o rascunho também pode abreviar
+    ("Quarta 19h.", "de sex à noite", False),
+    ("Seg e qua, 19h às 22h.", "de sexta à noite", False),
+    ("Seg e qua, 19h às 22h.", "de quarta às 22h", False),
+    ("2ª e 4ª feira às 19h.", "de quarta às 19h", True),
+    ("2ª e 4ª feira às 19h.", "de quinta às 19h", False),
+    ("2ª a 6ª, das 19h às 22h.", "de sexta à noite", True),
+    ("Aulas de 2a a 6a feira às 19h.", "de terça às 19h", True),
+    ("Aulas de seg a sex às 19h.", "de quarta às 19h", True),
+    ("Sáb. 8h às 12h.", "de sábado de manhã", True),
+    ("Qua 19h.", "de quarta à noite", True),
+    ("Para ter aula às 19h, chegue cedo.", "de terça às 19h", False),  # "ter" é verbo
+    ("A 2ª parcela vence às 19h.", "de segunda às 19h", False),
+    ("O curso tem 2a via do certificado. Sábado de manhã.", "de segunda de manhã", False),
+    ("Vai ter a noite livre. Sábado de manhã.", "de terça à noite", False),
+    # faixa que atravessa períodos: os períodos vão do início até antes do fim; o relógio é o início
+    ("Sábados das 8h às 17h.", "de sábado à tarde", True),
+    ("Sábados das 8h às 17h.", "de sábado de manhã", True),
+    ("Sábados das 8h às 17h.", "de sábado às 8h", True),
+    ("Sábados das 8h às 17h.", "de sábado à noite", False),
+    ("Sábados das 8h às 17h.", "das 17h", False),
+    ("Sábados das 8h às 12h.", "de sábado à tarde", False),
+    ("Quarta à noite, das 19h às 22h e sábado à tarde.", "de sábado à tarde", True),
     # equivalências: plural, acento, 19h/19:00, dias compartilhando o período
     ("Aulas nas quartas e sextas à noite.", "de sexta à noite", True),
     ("Aulas nas quartas e sextas à noite.", "de sexta de manhã", False),
