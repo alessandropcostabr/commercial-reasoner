@@ -1661,3 +1661,37 @@ def test_v1_catalog_only_fallback_does_not_apply_to_other_plans_or_a_close():
     closed = call(known_self("Obrigada, era só isso."), review=False,
                   generate=lambda _r: GeneratedTurn(response_text="Até logo!", outcome=Outcome.CLOSE))
     assert closed["outcome"] == "close" and "?" not in closed["response_text"]
+
+
+INTENT_RULE = "Abertura geral"
+
+
+def test_v1_both_prompts_say_that_a_general_opening_does_not_declare_intent():
+    from commercial_reasoner.service import llm
+    extraction = " ".join(llm._QUALIFICATION_EXTRACTION.split())
+    proof = " ".join(llm._QUALIFICATION_PROOF.split())
+    for text in (extraction, proof):
+        assert '"quero saber do curso"' in text and "não declara intent" in text
+        assert ("research exige dizer que está só pesquisando ou comparando; considering, que está "
+                "pensando ou avaliando; advance, que quer avançar") in text
+
+
+@pytest.mark.parametrize("value", ["research", "considering"])
+def test_v1_an_intent_proposed_from_a_general_opening_is_rejected_and_the_name_is_asked(monkeypatch, value):
+    # Real model (gpt-6-luna): "Quero saber do curso" came back as intent research/considering.
+    from commercial_reasoner.service import llm
+    message = "Oi, é para mim. Quero saber do curso."
+    changes = [{"id": "beneficiary", "op": "set", "value": "self", "quote": "é para mim"},
+               {"id": "intent", "op": "set", "value": value, "quote": "Quero saber do curso."}]
+    _scripted(monkeypatch, [
+        json.dumps({"facts": [], "changes": changes, "clear": [], "kind": "discovery", "age_rule": False}),
+        '{"rejected":["intent"],"kind_ok":true}',
+        '{"response_text":"Que bom ter você aqui.","technique":"SPIN","outcome":"continue","commitment_category":null}',
+        '{"supported":true,"asks_goal":false}',
+    ])
+    out = json.loads(serialize(reason(ReasonRequest.model_validate(_opening(message)),
+                                      llm.llm_generate, llm.llm_verify, llm.llm_extract)))
+    update = out["qualification_update"]
+    assert [c["id"] for c in update["changes"]] == ["beneficiary"]
+    assert (update["action"], update["target"]) == ("ask", "contact_name")
+    assert out["response_text"].endswith("Como posso chamar você?")

@@ -654,7 +654,9 @@ _QUALIFICATION_EXTRACTION = (
     "dúvida nem pedido, ou continuação de qualificação: discovery; recomendação de turma: "
     "recommendation; avaliação de idade: age_question; objeção sem solução: blocked; "
     "resposta inconclusiva dirigida ao foco: inconclusive. Pesquisa declarada deve "
-    "registrar intent=research, não advance."
+    "registrar intent=research, não advance. Abertura geral (\"quero saber do curso\", "
+    "\"quero informações\") não declara intent: research exige dizer que está só pesquisando ou "
+    "comparando; considering, que está pensando ou avaliando; advance, que quer avançar."
 )
 
 
@@ -669,6 +671,8 @@ _QUALIFICATION_PROOF = (
     "kind_ok=false só se kind esconder pedido direto, dúvida de identidade, objeção ou resposta inconclusiva antes da sondagem. "
     "Abertura geral (cumprimento, \"quero saber do curso\") e fala que só declara dado ou querer avançar, sem dúvida nem pedido, "
     "são discovery e não são pedido direto. "
+    "Abertura geral (\"quero saber do curso\") não declara intent: research exige dizer que está só pesquisando ou "
+    "comparando; considering, que está pensando ou avaliando; advance, que quer avançar. Reprove o intent que não cumprir isso. "
     "Na dúvida sobre um item, reprove só esse item."
 )
 
