@@ -2,6 +2,8 @@
 
 ## Em revisão
 
+- CI passa a medir cobertura de linhas e ramos dos testes sem LLM real, com relatório XML e integração SonarQube Cloud opcional; sem novo gate obrigatório.
+
 - Telemetria: a linha `llm_call` ganha `cache_write_tokens`, lido de `usage.prompt_tokens_details.cache_write_tokens` quando o modelo/provedor informa (alguns informam, outros não). Ausente ou inválido fica `None`, nunca zero. Só contagem, sem conteúdo.
 - Teste: jornada sintética de dez turnos (sete sem a fonte de duração, três com a fonte 9001) em `tests/fixtures/journey-ten-turns.json` e `tests/service/test_ten_turn_journey.py`, sem LLM real. Texto, estado, citação e pendência são verificados por funções separadas, cada uma com teste de que reprova sozinha.
 - Conflito com o cadastro verificado (v1): uma mudança que contradiz ou apaga um dado `verified`
