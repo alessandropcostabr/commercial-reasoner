@@ -221,6 +221,10 @@ def _check(slot):
     ("Sábados das 8h às 17h.", "de sábado à noite", False),
     ("Sábados das 8h às 17h.", "das 17h", False),
     ("Sábados das 8h às 12h.", "de sábado à tarde", False),
+    ("Sábados das 8h às 12:00.", "de sábado à tarde", False),
+    ("Sábados das 8h às 12h30.", "de sábado à tarde", True),
+    ("Sábados das 8h às 12:30.", "de sábado à tarde", True),
+    ("Sábados das 8h às 12h30.", "de sábado à noite", False),
     ("Quarta à noite, das 19h às 22h e sábado à tarde.", "de sábado à tarde", True),
     # equivalências: plural, acento, 19h/19:00, dias compartilhando o período
     ("Aulas nas quartas e sextas à noite.", "de sexta à noite", True),

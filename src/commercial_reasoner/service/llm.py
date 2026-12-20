@@ -95,7 +95,7 @@ _SLOT_TOKEN = re.compile(
     r"\b(?P<day>(?:segunda|terca|quarta|quinta|sexta|sabado|domingo)s?)\b"
     r"|\b(?P<period>(?:manha|tarde|noite)s?)\b"
     # faixa "19h às 22h" / "19-22h": só o início é o relógio; os períodos vão até antes do fim.
-    rf"|\b(?P<range>(?P<s>\d{{1,2}})(?:\s*{_HM})?\s*(?:as|a|ate|-)\s*(?P<e>\d{{1,2}})\s*{_HM})"
+    rf"|\b(?P<range>(?P<s>\d{{1,2}})(?:\s*{_HM})?\s*(?:as|a|ate|-)\s*(?P<e>\d{{1,2}})\s*(?P<em>{_HM}))"
     rf"|\b(?P<clock>\d{{1,2}})\s*{_HM}"
 )
 _CLASS_CODE = re.compile(r"^\s*(?:(?:codigo|cod|id|numero|n|no)\.?\s+)?([a-z0-9]+(?:-[a-z0-9]+)*)\b")
@@ -147,7 +147,9 @@ def _tokens(chunk: str) -> list[tuple]:
             out.append(("T", set(), {m[kind].rstrip("s")}, set()))
         elif int(m["s"] or m["clock"]) <= 23:
             start = int(m["s"] or m["clock"])
-            span = {_period_of(h) for h in range(start, int(m["e"] or 0))}
+            # o fim exato ("12h") é exclusivo; com minutos ("12h30") o período dele já conta
+            end = int(m["e"] or 0) + bool(re.search(r"[1-9]", m["em"] or ""))
+            span = {_period_of(h) for h in range(start, end)}
             out.append(("T", set(), span, {start}))
         else:
             continue
