@@ -582,6 +582,7 @@ def _state_fields(req, changed, cleared, outcome, gen, pending_topic) -> dict:
     }
 
 
+_CLARIFY_TEXT = "Só para esclarecer: o curso é para você ou para outra pessoa?"
 _QUALIFIED_HOLD = "Não tenho informação segura para responder a esse ponto agora."
 
 
@@ -644,7 +645,7 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
                 **q.identity(), changes=[], phase=q.ordered_fields[0].phase,
                 action="clarify", target="beneficiary",
             )
-            return finish("Só para esclarecer: o curso é para você ou para outra pessoa?", plan)
+            return finish(_CLARIFY_TEXT, plan)
         try:
             changes, conflicts = supported_changes(q, proposal, req.message, original_facts)
             beneficiary = proposed_beneficiary
@@ -700,8 +701,10 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
     if reply in AFFIRMATIVE | HEDGED:
         # No affirmative signal may complete a field or authorize a sale. A hedge
         # authorizes nothing; an affirmation only answers the adjacent invitation.
+        # The clarification leaves no focus, and a yes/no does not answer "you or someone else".
         blocked = (blocked or reply in HEDGED or p.focus is not None
-                   or not req.history or req.history[-1].role != "bot")
+                   or not req.history or req.history[-1].role != "bot"
+                   or bare_reply(req.history[-1].text) == bare_reply(_CLARIFY_TEXT))
         kind = "factual"
     priority = ("schedule_preference" if kind == "recommendation" else
                 next((f.id for f in q.fields if f.id in AGE_FIELDS), None)

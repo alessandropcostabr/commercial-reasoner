@@ -2,6 +2,7 @@
 
 ## Em revisão
 
+- Qualificação v1: depois do esclarecimento "Só para esclarecer: o curso é para você ou para outra pessoa?" (que não deixa foco nem `asked`), um "Sim", "Pode ser" ou "Não" deixa de ser lido como aceite de convite e vira `hold`, sem mudança e com o beneficiário ainda vazio. Respostas reais ("É para mim", "Para minha filha") continuam aceitas; "Sim" após convite entregue continua `answer`. Texto do esclarecimento é uma constante usada na saída e na condição. Contrato, prompt, modelo e caminho legado não mudam.
 - CI passa a medir cobertura de linhas e ramos dos testes sem LLM real, com relatório XML e integração SonarQube Cloud opcional; sem novo gate obrigatório.
 
 - Telemetria: a linha `llm_call` ganha `cache_write_tokens`, lido de `usage.prompt_tokens_details.cache_write_tokens` quando o modelo/provedor informa (alguns informam, outros não). Ausente ou inválido fica `None`, nunca zero. Só contagem, sem conteúdo.

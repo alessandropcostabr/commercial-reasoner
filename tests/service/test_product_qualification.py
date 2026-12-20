@@ -1377,3 +1377,37 @@ def test_v1_verified_conflict_notice_does_not_replace_the_answer_to_a_sourced_do
     out = call(data, changes=[NAME_CONFLICT], kind="factual", draft="O valor à vista é R$ 1.200,00.")
     assert out["response_text"].startswith("O valor à vista é R$ 1.200,00.")
     _notice(out, "nome")
+
+
+# --- sinal afirmativo depois do esclarecimento de beneficiário não autoriza resposta ---
+CLARIFY = "Só para esclarecer: o curso é para você ou para outra pessoa?"
+
+
+def _after_clarify(message):
+    data = payload(message)
+    data["history"] = [{"role": "user", "text": "Meu filho e eu estamos vendo cursos."},
+                       {"role": "bot", "text": CLARIFY}]
+    # O recibo do clarify fica fora de `asked` e sem foco.
+    data["qualification"].update(asked=[], focus=None)
+    return data
+
+
+@pytest.mark.parametrize("reply", ["Sim", "Pode ser", "Não", "Talvez"])
+def test_v1_affirmative_after_the_clarification_holds_and_leaves_the_beneficiary_empty(reply):
+    out = call(_after_clarify(reply), kind="factual", draft="Temos turma à noite.")
+    update = out["qualification_update"]
+    assert update["action"] == "hold" and update["changes"] == []
+    assert not any(c["id"] == "beneficiary" for c in update["changes"])
+    assert out["state_update"] == {"set": [], "clear": []}
+
+
+@pytest.mark.parametrize("message,value", [("É para mim", "self"), ("Para minha filha", "other")])
+def test_v1_a_real_answer_to_the_clarification_is_still_accepted(message, value):
+    out = call(_after_clarify(message), changes=[{"id": "beneficiary", "op": "set", "value": value,
+                                                  "quote": message}], kind="discovery")
+    assert [(c["id"], c["value"]) for c in out["qualification_update"]["changes"]] == [("beneficiary", value)]
+
+
+def test_v1_affirmative_after_a_delivered_invite_still_answers():
+    out = call(known_self("Sim", history=[{"role": "bot", "text": INVITE}]))
+    assert out["qualification_update"]["action"] == "answer"
