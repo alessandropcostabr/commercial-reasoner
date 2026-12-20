@@ -736,6 +736,12 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
         gen = generate(req) if verify is not None else GeneratedTurn(response_text="")
         outcome = gen.get("outcome", Outcome.CONTINUE)
         topic = gen.get("pending_topic")
+        if (topic and outcome != Outcome.ESCALATE and proposal is not None
+                and proposal.kind == "discovery" and "?" not in req.message):
+            # A general opening without a pointed question has nothing unsourced to record: a topic the
+            # customer did not ask (or the greeting itself) must not turn the planned step into a hold.
+            topic = None
+            gen = GeneratedTurn({k: v for k, v in gen.items() if k != "pending_topic"})
         draft = gen["response_text"].strip()
         req._cited_items, conflict = _knowledge_refs(req, gen)
         if conflict:

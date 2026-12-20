@@ -292,7 +292,7 @@ def test_llm_path_shares_verified_projection_with_generation_and_review(monkeypa
         "clear": [], "kind":"discovery", "age_rule":False,
     }
     replies = iter([
-        json.dumps(proposal), '{"valid":true}',
+        json.dumps(proposal), '{"rejected":[],"kind_ok":true}',
         '{"response_text":"Entendi, Lia.","technique":"SPIN","outcome":"continue","commitment_category":null}',
         '{"supported":true,"asks_goal":false}',
     ])
@@ -496,7 +496,6 @@ def test_v1_best_class_uses_schedule_comparison_in_generation_and_review(monkeyp
     calls = []
     replies = iter([
         json.dumps({"changes": [], "facts": [], "clear": [], "kind": "recommendation", "age_rule": False}),
-        '{"valid":true}',
         '{"response_text":"A turma de sábado de manhã combina com sua rotina.","technique":"SPIN",'
         '"outcome":"continue","commitment_category":null}',
         '{"supported":true,"asks_goal":false}',
@@ -510,9 +509,9 @@ def test_v1_best_class_uses_schedule_comparison_in_generation_and_review(monkeyp
     data = known_self("Qual turma combina comigo agora?", [SATURDAY])
     out = json.loads(serialize(reason(ReasonRequest.model_validate(data),
                                       llm.llm_generate, llm.llm_verify, llm.llm_extract)))
-    assert len(calls) == 4
-    assert "horários do playbook" in " ".join(m["content"] for m in calls[2] if m["role"] == "system")
-    assert "indicação de horário" in calls[3][0]["content"]
+    assert len(calls) == 3  # an empty proposal has nothing to prove
+    assert "horários do playbook" in " ".join(m["content"] for m in calls[1] if m["role"] == "system")
+    assert "indicação de horário" in calls[2][0]["content"]
     assert out["state_update"] == {"set": [], "clear": []}  # recomendação não é escolha
     assert out["qualification_update"]["target"] != "schedule_preference"
 
@@ -745,7 +744,7 @@ def test_v1_clarify_never_reaches_generation_or_review(monkeypatch):
     from commercial_reasoner.service import llm
     calls = []
     replies = iter([json.dumps({"changes": [], "facts": [], "clear": [], "kind": "clarify",
-                                "age_rule": False}), '{"valid":true}'])
+                                "age_rule": False})])
 
     async def fake_provider(_req, messages, **_kwargs):
         calls.append(messages)
@@ -755,7 +754,7 @@ def test_v1_clarify_never_reaches_generation_or_review(monkeypatch):
     data = known_self("Agora quero saber para o meu sobrinho também.", [GOAL, NIGHT])
     out = json.loads(serialize(reason(ReasonRequest.model_validate(data),
                                       llm.llm_generate, llm.llm_verify, llm.llm_extract)))
-    assert len(calls) == 2
+    assert len(calls) == 1
     assert out["qualification_update"]["action"] == "clarify"
     assert "mudar de área" not in out["response_text"] and "noite" not in out["response_text"]
 
@@ -869,7 +868,7 @@ def test_v1_profile_field_misplaced_in_facts_is_proposed_as_set_before_the_proof
             {"kind": "goal", "value": "trabalhar em uma oficina", "source": "customer",
              "quote": "Ela quer trabalhar em uma oficina."}],
             "changes": [], "clear": [], "kind": "discovery", "age_rule": False}),
-        '{"valid":true}',
+        '{"rejected":[],"kind_ok":true}',
         '{"response_text":"Entendi. Qual horário fica melhor para ela?","technique":"SPIN",'
         '"outcome":"continue","commitment_category":null}',
         '{"supported":true,"asks_goal":false}',
@@ -899,19 +898,27 @@ def test_v1_empty_factual_proposal_needs_no_proof(monkeypatch):
     assert not any(c.startswith("Revise a extração") for c in calls)
 
 
-@pytest.mark.parametrize("proposal", [
-    {"facts": [], "changes": [], "clear": [], "kind": "discovery", "age_rule": False},
-    {"facts": [], "changes": [], "clear": [], "kind": "age_question", "age_rule": True},
-])
-def test_v1_other_empty_proposals_still_need_the_proof(monkeypatch, proposal):
+@pytest.mark.parametrize("kind", ["factual", "discovery", "recommendation", "blocked", "inconclusive"])
+def test_v1_empty_proposal_needs_no_proof_whatever_the_kind(monkeypatch, kind):
+    # Real model: refusing an empty proposal blocked the turn for nothing.
     from commercial_reasoner.service import llm
-    calls = _scripted(monkeypatch, [json.dumps(proposal), '{"valid":false}',
-                                    '{"response_text":"Olá!","technique":"SPIN","outcome":"continue",'
-                                    '"commitment_category":null}', '{"supported":true,"asks_goal":false}'])
-    out = json.loads(serialize(reason(ReasonRequest.model_validate(known_self("Oi, tudo bem?")),
-                                      llm.llm_generate, llm.llm_verify, llm.llm_extract)))
-    assert out["qualification_update"]["action"] == "hold"
+    calls = _scripted(monkeypatch, [
+        json.dumps({"facts": [], "changes": [], "clear": [], "kind": kind, "age_rule": False}),
+        '{"response_text":"Olá!","technique":"SPIN","outcome":"continue","commitment_category":null}',
+        '{"supported":true,"asks_goal":false}'])
+    llm.llm_extract(ReasonRequest.model_validate(known_self("Oi, tudo bem?")))
+    assert len(calls) == 1 and calls[0].startswith("Extraia")
+
+
+def test_v1_age_rule_alone_is_still_proved(monkeypatch):
+    from commercial_reasoner.service import llm
+    calls = _scripted(monkeypatch, [
+        json.dumps({"facts": [], "changes": [], "clear": [], "kind": "age_question", "age_rule": True}),
+        '{"rejected":[],"kind_ok":false}'])
+    req = ReasonRequest.model_validate(known_self("Com 15 anos ela entra?"))
+    llm.llm_extract(req)
     assert calls[1].startswith("Revise a extração")
+    assert req._qualification_proposal.kind == "inconclusive"
 
 
 def test_v1_profile_field_in_facts_and_changes_is_one_change(monkeypatch):
@@ -922,7 +929,7 @@ def test_v1_profile_field_in_facts_and_changes_is_one_change(monkeypatch):
         json.dumps({"facts": [{"kind": "intent", "value": "research", "source": "customer", "quote": quote}],
                     "changes": [{"id": "intent", "op": "set", "value": "research", "quote": quote}],
                     "clear": [], "kind": "discovery", "age_rule": False}),
-        '{"valid":true}',
+        '{"rejected":[],"kind_ok":true}',
         '{"response_text":"Tudo bem, Lia.","technique":"SPIN","outcome":"continue","commitment_category":null}',
         '{"supported":true,"asks_goal":false}',
     ])
@@ -944,7 +951,7 @@ def test_v1_extra_extraction_keys_are_ignored_and_question_facts_dropped_before_
                     "facts": [{"kind": "schedule_preference", "value": "Quanto dura o curso?",
                                "source": "customer", "quote": "Quanto dura o curso?"}],
                     "beneficiary": "other"}),
-        '{"valid":true}',
+        '{"rejected":[],"kind_ok":true}',
         '{"response_text":"O curso dura 16 semanas.","technique":"SPIN","outcome":"continue",'
         '"commitment_category":null}',
         '{"supported":true,"asks_goal":false}',
@@ -1022,7 +1029,7 @@ def test_v1_empty_declarative_text_is_not_a_technical_escalation(monkeypatch, se
     _scripted(monkeypatch, [
         json.dumps({"facts": [], "changes": [{"id": "intent", "op": "set", "value": "research", "quote": quote}],
                     "clear": [], "kind": "discovery", "age_rule": False}),
-        '{"valid":true}',
+        '{"rejected":[],"kind_ok":true}',
         '{"response_text":"","technique":"SPIN","outcome":"continue","commitment_category":null}',
         second,
         '{"supported":true,"asks_goal":false}',
@@ -1066,7 +1073,7 @@ def test_v1_review_calls_use_the_review_role_and_extraction_stays_basic(monkeypa
         json.dumps({"facts": [{"kind": "goal", "value": "mudar de área", "source": "customer",
                                "quote": "Quero mudar de área."}],
                     "changes": [], "clear": [], "kind": "discovery", "age_rule": False}),
-        '{"valid":true}',
+        '{"rejected":[],"kind_ok":true}',
         '{"response_text":"O curso dura 16 semanas.","technique":"SPIN","outcome":"continue",'
         '"commitment_category":null,"cited_item_ids":["9001"]}',
         '{"supported":true,"asks_goal":false}',
@@ -1085,7 +1092,7 @@ def test_v1_review_calls_use_the_review_role_and_extraction_stays_basic(monkeypa
     reason(ReasonRequest.model_validate(data), llm.llm_generate, llm.llm_verify, llm.llm_extract)
     by_prompt = dict(roles)
     assert by_prompt["Extraia somente decl"] == "basic"
-    assert by_prompt["Revise a extração pr"] == "basic"
+    assert by_prompt["Revise a extração pr"] == "review"  # a prova usa LLM_REVIEW_*
     assert by_prompt["Você verifica um ras"] == "review"
     assert by_prompt["Você confere divergê"] == "review"
     assert by_prompt["Você classifica iten"] == "basic"  # relevância: fora do escopo de LLM_REVIEW_*
@@ -1411,3 +1418,150 @@ def test_v1_a_real_answer_to_the_clarification_is_still_accepted(message, value)
 def test_v1_affirmative_after_a_delivered_invite_still_answers():
     out = call(known_self("Sim", history=[{"role": "bot", "text": INVITE}]))
     assert out["qualification_update"]["action"] == "answer"
+
+
+# --- Prova por item: um item duvidoso ou um kind discutível não descarta a fala toda ---
+MOTORCYCLES = "Sou a mãe da Ana. Minha filha quer aprender a consertar motos e eu vou pagar tudo."
+BENEFICIARY = {"id": "beneficiary", "op": "set", "value": "other", "quote": "Minha filha quer aprender a consertar motos"}
+PAYER = {"id": "payer", "op": "set", "value": "contact", "quote": "eu vou pagar tudo"}
+MOTO_GOAL = {"kind": "goal", "value": "consertar motos", "source": "customer",
+             "quote": "Minha filha quer aprender a consertar motos"}
+
+
+def _proof(monkeypatch, message, *, changes=(), facts=(), clear=(), kind="discovery", age_rule=False,
+           verdict, data=None):
+    from commercial_reasoner.service import llm
+    scripted = [json.dumps({"facts": list(facts), "changes": list(changes), "clear": list(clear),
+                            "kind": kind, "age_rule": age_rule})]
+    scripted.append(verdict if isinstance(verdict, str) or verdict is None else json.dumps(verdict))
+    calls = _scripted(monkeypatch, scripted)
+    req = ReasonRequest.model_validate(data or payload(message))
+    facts_out = llm.llm_extract(req)
+    return calls, facts_out, getattr(req, "_qualification_proposal", None)
+
+
+def test_v1_proof_rejects_only_the_doubtful_item_and_keeps_the_rest(monkeypatch):
+    # Real model (gpt-6-luna): payer came out wrong and the single verdict discarded everything.
+    calls, facts, proposal = _proof(monkeypatch, MOTORCYCLES, changes=[BENEFICIARY, PAYER], facts=[MOTO_GOAL],
+                                    verdict={"rejected": ["payer"], "kind_ok": True})
+    assert [c.id for c in proposal.changes] == ["beneficiary"] and proposal.kind == "discovery"
+    assert [f["kind"] for f in facts] == ["goal"]
+    assert len(calls) == 2
+
+
+def test_v1_proof_keeps_a_schedule_correction_next_to_a_question(monkeypatch):
+    message = "Mudei de ideia. Só posso estudar sábado de manhã. Qual turma combina comigo?"
+    fact = {"kind": "schedule_preference", "value": "só pode estudar no sábado de manhã", "source": "customer",
+            "quote": "Só posso estudar sábado de manhã."}
+    _, facts, proposal = _proof(monkeypatch, message, facts=[fact], kind="recommendation",
+                                verdict={"rejected": [], "kind_ok": True}, data=known_self(message, [NIGHT]))
+    assert facts == [fact] and proposal.kind == "recommendation"
+
+
+def test_v1_proof_keeps_the_intent_to_advance(monkeypatch):
+    change = {"id": "intent", "op": "set", "value": "advance", "quote": "Quero avançar."}
+    _, _, proposal = _proof(monkeypatch, "Gostei. Quero avançar.", changes=[change],
+                            verdict={"rejected": [], "kind_ok": True}, data=full("Gostei. Quero avançar.", intent=None))
+    assert [(c.id, c.value) for c in proposal.changes] == [("intent", "advance")]
+
+
+@pytest.mark.parametrize("message,facts,changes,rejected", [
+    ("me diz qual horario combina comigo",
+     [{"kind": "schedule_preference", "value": "qualquer horário", "source": "customer",
+       "quote": "me diz qual horario combina comigo"}], [], ["schedule_preference"]),
+    ("Vou pensar e te falo.", [],
+     [{"id": "intent", "op": "set", "value": "advance", "quote": "Vou pensar e te falo."}], ["intent"]),
+    ("Meu marido gosta de motos.",
+     [{"kind": "goal", "value": "consertar motos", "source": "customer", "quote": "Meu marido gosta de motos."}], [],
+     ["goal"]),
+])
+def test_v1_proof_controls_the_wrong_item_is_rejected_and_nothing_leaks(monkeypatch, message, facts, changes, rejected):
+    _, got, proposal = _proof(monkeypatch, message, facts=facts, changes=changes,
+                              verdict={"rejected": rejected, "kind_ok": True}, data=known_self(message))
+    assert got == [] and proposal.changes == []
+
+
+def test_v1_proof_a_rejected_beneficiary_rejects_the_whole_proposal(monkeypatch):
+    _, facts, proposal = _proof(monkeypatch, MOTORCYCLES, changes=[BENEFICIARY, PAYER], facts=[MOTO_GOAL],
+                                verdict={"rejected": ["beneficiary"], "kind_ok": True})
+    assert facts == [] and proposal is None
+
+
+@pytest.mark.parametrize("verdict", [
+    None, "sem json", '{"valid":true}', '{"rejected":[],"kind_ok":true,"extra":1}', '{"rejected":[]}',
+    '{"rejected":[],"kind_ok":"true"}', '{"rejected":"payer","kind_ok":true}', '{"rejected":[7],"kind_ok":true}',
+    '{"rejected":["desconhecido"],"kind_ok":true}', '{"rejected":["student_name"],"kind_ok":true}',
+])
+def test_v1_proof_missing_malformed_or_unknown_ids_reject_the_whole_utterance(monkeypatch, verdict):
+    _, facts, proposal = _proof(monkeypatch, MOTORCYCLES, changes=[BENEFICIARY], facts=[MOTO_GOAL], verdict=verdict)
+    assert facts == [] and proposal is None
+
+
+@pytest.mark.parametrize("label", ["kind", "discovery"])
+def test_v1_proof_accepts_the_kind_label_inside_rejected(monkeypatch, label):
+    # Real model: sometimes lists "kind" or the kind's own name among the rejected items.
+    _, facts, proposal = _proof(monkeypatch, MOTORCYCLES, changes=[BENEFICIARY], facts=[MOTO_GOAL],
+                                verdict={"rejected": [label], "kind_ok": True})
+    assert [f["kind"] for f in facts] == ["goal"] and [c.id for c in proposal.changes] == ["beneficiary"]
+    assert proposal.kind == "inconclusive"
+
+
+def test_v1_proof_a_discutible_kind_keeps_the_approved_items_but_holds_the_turn(monkeypatch):
+    from commercial_reasoner.service import llm
+    _scripted(monkeypatch, [
+        json.dumps({"facts": [MOTO_GOAL], "changes": [BENEFICIARY], "clear": [], "kind": "discovery",
+                    "age_rule": False}),
+        '{"rejected":[],"kind_ok":false}',
+        '{"response_text":"Entendi.","technique":"SPIN","outcome":"continue","commitment_category":null}',
+        '{"supported":true,"asks_goal":false}',
+    ])
+    out = json.loads(serialize(reason(ReasonRequest.model_validate(payload(MOTORCYCLES)),
+                                      llm.llm_generate, llm.llm_verify, llm.llm_extract)))
+    update = out["qualification_update"]
+    assert update["action"] == "hold" and [c["id"] for c in update["changes"]] == ["beneficiary"]
+    assert [f["kind"] for f in out["state_update"]["set"]] == ["goal"]
+    assert "?" not in out["response_text"]
+
+
+def test_v1_payer_outside_the_policy_drops_only_that_item():
+    # The common policy does not collect the payer. The model's extra item is not an impossible
+    # operation on a collected field: it must not take beneficiary and goal with it.
+    out = call(payload(MOTORCYCLES), changes=[BENEFICIARY, PAYER], facts=[MOTO_GOAL], kind="discovery")
+    assert [c["id"] for c in out["qualification_update"]["changes"]] == ["beneficiary"]
+    assert [f["kind"] for f in out["state_update"]["set"]] == ["goal"]
+
+
+def test_v1_inapplicable_field_still_rejects_the_whole_proposal():
+    # student_name only applies to another person: for "self" it contradicts the scope.
+    change = {"id": "student_name", "op": "set", "value": "Ana", "quote": "Sou a Ana."}
+    out = call(known_self("Sou a Ana."), changes=[change], facts=[GOAL | {"quote": "Sou a Ana."}], kind="discovery")
+    assert out["qualification_update"]["changes"] == [] and out["qualification_update"]["action"] == "hold"
+
+
+# --- Abertura geral não vira pendência por tópico que o cliente não perguntou ---
+def _opening(message):
+    data = known_self(message)
+    data["qualification"]["known"] = [i for i in data["qualification"]["known"] if i["id"] != "contact_name"]
+    return data
+
+
+@pytest.mark.parametrize("topic", ["modalidade, local e início das aulas", "Oi", "o curso"])
+def test_v1_general_opening_is_not_turned_into_a_pending_by_a_made_up_topic(topic):
+    # Real model (gpt-6-luna): the generator put a topic nobody asked about (or the greeting) in pending_topic,
+    # turning the planned "ask contact_name" into a hold with "Não tenho informação segura".
+    out = call(_opening("Oi, é para mim. Quero saber do curso."), kind="discovery",
+               draft="Que bom ter você aqui. Vou te ajudar com o curso.", pending=topic)
+    update = out["qualification_update"]
+    assert (update["action"], update["target"]) == ("ask", "contact_name")
+    assert "Não tenho informação" not in out["response_text"] and out["pending"] is None
+
+
+@pytest.mark.parametrize("message,kind,topic", [
+    ("Oi, é para mim. Qual a modalidade das aulas?", "discovery", "a modalidade das aulas"),  # há pergunta
+    ("Oi, é para mim. Qual a modalidade das aulas?", "factual", "a modalidade das aulas"),
+    ("Oi, é para mim. Quero saber a modalidade.", "factual", "a modalidade"),  # dúvida pontual
+])
+def test_v1_a_real_unsourced_question_still_becomes_a_pending(message, kind, topic):
+    out = call(_opening(message), kind=kind, draft="Claro.", pending=topic)
+    assert out["qualification_update"]["action"] == "hold"
+    assert out["pending"]["reason"] == "missing_source"

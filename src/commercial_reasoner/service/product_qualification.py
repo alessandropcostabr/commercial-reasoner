@@ -411,8 +411,11 @@ def supported_changes(
         if change.op == "set" and misattributed(change.id, change.quote, beneficiary):
             raise ValueError("evidence attributed to the wrong person")
         field = configured.get(change.id)
-        if field is None or field.applies(beneficiary) is not True:
-            raise ValueError("unconfigured or inapplicable change")
+        if field is None:
+            # Not collected by this policy (e.g. a payer): the extra item goes, the rest stays.
+            continue
+        if field.applies(beneficiary) is not True:
+            raise ValueError("inapplicable change")
         if change.op == "clear" and change.id not in known:
             raise ValueError("nothing to clear")
         if change.op == "clear" and change.id == "beneficiary":
