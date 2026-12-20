@@ -804,7 +804,12 @@ _QUALIFICATION_PROOF = (
     "Se age_rule=true confira a regra explícita nas fontes e qualquer conversão de idade, inclusive a idade declarada "
     "convertida em age_eligible (true se atinge o mínimo publicado, false se não); aceite a conversão correta e "
     "reprove a que contradiz o mínimo publicado ou que não tem mínimo explícito. "
-    "kind_ok=false só se kind esconder pedido direto, dúvida de identidade, objeção ou resposta inconclusiva antes da sondagem. "
+    "kind_ok=false só se kind esconder pedido de natureza diferente da que ele declara: matrícula, preço, atendente "
+    "humano, objeção, dúvida de identidade ou resposta inconclusiva antes da sondagem. O pedido que o próprio kind "
+    "nomeia não esconde nada: recommendation é o rótulo certo do pedido de recomendação de turma ou horário "
+    '("qual turma combina comigo", "qual você recomenda") e factual, da pergunta factual sobre o curso (duração, idade '
+    "mínima, conteúdo); nesses casos kind_ok=true. Pergunta factual com pedido de matrícula ou de preço na mesma "
+    "fala continua kind_ok=false. "
     "Abertura geral (cumprimento, \"quero saber do curso\") e fala que só declara dado ou querer avançar, sem dúvida nem pedido, "
     "são discovery e não são pedido direto. "
     "Abertura geral (\"quero saber do curso\") não declara intent: research exige dizer que está só pesquisando ou "
