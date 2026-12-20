@@ -255,3 +255,26 @@ def test_v1_the_negative_messages_record_nothing_through_the_whole_flow(monkeypa
         extract = json.dumps({"facts": [], "changes": [], "clear": [], "kind": "factual", "age_rule": False})
         _, out = _run(monkeypatch, _asked_age(message), [extract, RAW_DURATION, SUPPORTED, NO_CONFLICT, NO_OFF_TOPIC])
         assert out["qualification_update"]["changes"] == [], message
+
+
+def test_v1_a_refusal_sentence_the_contract_cannot_carry_is_skipped_and_the_turn_goes_on(monkeypatch):
+    # Codex review (P2): a sentence over the quote limit must not abort the turn.
+    long_refusal = "Prefiro não confirmar se ela atende à idade mínima " + "e por vários motivos " * 20 + "agora."
+    message = f"{long_refusal} Quanto dura o curso?"
+    assert len(long_refusal) > 300
+    assert explicit_refusals(ReasonRequest.model_validate(_asked_age(message)).qualification, message) == []
+    extract = json.dumps({"facts": [], "changes": [], "clear": [], "kind": "factual", "age_rule": False})
+    _, out = _run(monkeypatch, _asked_age(message), [extract, RAW_DURATION, SUPPORTED, NO_CONFLICT, NO_OFF_TOPIC])
+    assert "16 semanas" in out["response_text"] and out["qualification_update"]["changes"] == []
+
+
+@pytest.mark.parametrize("raw", [
+    '{"response_text":"","technique":"SPIN","outcome":"escalate","pending_topic":null}',
+    '{"outcome":"escalate"}',
+    '{"response_text":null,"outcome":" Escalate "}',
+])
+def test_v1_an_explicit_escalation_without_text_is_the_models_decision_and_is_kept(monkeypatch, raw):
+    # Codex review (P2): only a broken generation converges to the engine's sentence.
+    extract = json.dumps({"facts": [], "changes": [], "clear": [], "kind": "discovery", "age_rule": False})
+    _, out = _run(monkeypatch, _opening("Oi, é para mim. Quero saber do curso."), [extract, raw])
+    assert out["outcome"] == "escalate"

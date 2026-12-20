@@ -1080,7 +1080,8 @@ def llm_generate(req: ReasonRequest) -> GeneratedTurn:
     usable = isinstance(response_text, str) and response_text.strip()
     if not usable and "pending_topic" not in parsed:
         log_reason_decision(req, "generation", "generation_invalid", started)
-        parsed = {**parsed, **failed}
+        if data is None or str(data.get("outcome", "")).strip().lower() != "escalate":
+            parsed = {**parsed, **failed}  # an explicit escalation with no text is the model's decision
     return GeneratedTurn(**parsed)
 
 

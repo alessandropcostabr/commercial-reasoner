@@ -395,6 +395,7 @@ def _same_value(a, b) -> bool:
 # sentence must say "prefiro nao <verbo>" / "nao quero <verbo>" and name the asked item (idade, nome...).
 # It only proposes: the extraction proof still has to agree, and the engine's own checks still apply.
 # Widen it when a real transcript shows a missed phrasing; never loosen the item name.
+_QUOTE_LIMIT = 300  # Change.quote
 _REFUSAL_VERB = r"(?:confirmar|informar|dizer|responder|falar|passar|compartilhar|fornecer)"
 _REFUSES = re.compile(
     rf"\b(?:(?:prefiro|prefere|gostaria de)\s+nao|nao\s+(?:quero|vou|pretendo))\s+{_REFUSAL_VERB}\b")
@@ -413,8 +414,8 @@ def explicit_refusals(q: Qualification, message: str) -> list[Change]:
     found = []
     for sentence in re.findall(r"[^.!?]+[.!?]?", message):
         text = _plain(sentence)
-        if "?" in sentence or not _REFUSES.search(text):
-            continue
+        if "?" in sentence or not _REFUSES.search(text) or len(sentence.strip()) > _QUOTE_LIMIT:
+            continue  # a quote the contract cannot carry is no evidence
         for item in pending:
             if re.search(_REFUSAL_TOPICS[item], text) and all(c.id != item for c in found):
                 found.append(Change(id=item, op="decline", quote=sentence.strip()))
