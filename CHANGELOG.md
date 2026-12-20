@@ -4,6 +4,16 @@
 
 - CI passa a medir cobertura de linhas e ramos dos testes sem LLM real, com relatório XML e integração SonarQube Cloud opcional; sem novo gate obrigatório.
 
+- Telemetria: a linha `llm_call` ganha `cache_write_tokens`, lido de `usage.prompt_tokens_details.cache_write_tokens` quando o modelo/provedor informa (alguns informam, outros não). Ausente ou inválido fica `None`, nunca zero. Só contagem, sem conteúdo.
+- Teste: jornada sintética de dez turnos (sete sem a fonte de duração, três com a fonte 9001) em `tests/fixtures/journey-ten-turns.json` e `tests/service/test_ten_turn_journey.py`, sem LLM real. Texto, estado, citação e pendência são verificados por funções separadas, cada uma com teste de que reprova sozinha.
+- Conflito com o cadastro verificado (v1): uma mudança que contradiz ou apaga um dado `verified`
+  (ex.: outro nome de tratamento) deixa de derrubar a proposta inteira. Só essa mudança cai; as
+  demais mudanças e os fatos independentes do mesmo turno (ex.: objetivo) são mantidos, a ação é
+  `hold` (sem convite nem nova sondagem, mesmo com a ficha completa) e a resposta ganha um aviso
+  declarativo de catálogo ("O nome que você informou é diferente do que consta no cadastro, e por
+  aqui não consigo alterá-lo."), sem pergunta, sem prometer alteração e sem repetir os valores.
+  O aviso acompanha a resposta às dúvidas do turno, não a substitui. Evidência inválida em
+  qualquer outra mudança continua rejeitando a proposta inteira.
 - A guarda de frase de checagem ("Preciso confirmar se a turma de quarta à noite...") só deixa
   passar a turma cujo dia, período, relógio e código (quando citado) vêm da mesma opção de uma
   fonte da oferta (playbook, `knowledge`, rótulos dos fatos canônicos). Antes juntava as
