@@ -1019,7 +1019,7 @@ def test_v1_fact_kind_must_be_text_before_normalization_review_p2(monkeypatch, k
 @pytest.mark.parametrize("second,action", [
     ('{"response_text":"Tudo bem, Lia.","technique":"SPIN","outcome":"continue","commitment_category":null}',
      "pause"),
-    ('{"response_text":"","technique":"SPIN","outcome":"continue","commitment_category":null}', "hold"),
+    ('{"response_text":"","technique":"SPIN","outcome":"continue","commitment_category":null}', "pause"),
 ])
 def test_v1_empty_declarative_text_is_not_a_technical_escalation(monkeypatch, second, action):
     # Real model (gpt-6-luna, ~10% of J3 turns): "response_text":"" with outcome continue on a
@@ -1695,3 +1695,122 @@ def test_v1_an_intent_proposed_from_a_general_opening_is_rejected_and_the_name_i
     assert [c["id"] for c in update["changes"]] == ["beneficiary"]
     assert (update["action"], update["target"]) == ("ask", "contact_name")
     assert out["response_text"].endswith("Como posso chamar você?")
+
+
+# --- Segunda medição: clear redundante e pause sem rascunho ---
+PAUSE = "Entendi. Se surgir alguma dúvida, é só perguntar."
+CORRECTION = "Mudei de ideia. Só posso estudar sábado de manhã. Qual turma combina comigo?"
+SATURDAY_FACT = {"kind": "schedule_preference", "value": "sábado de manhã", "source": "customer",
+                 "quote": "Só posso estudar sábado de manhã."}
+
+
+@pytest.mark.parametrize("clear", [
+    [{"kind": "schedule_preference", "quote": "Mudei de ideia."}],  # medido (gpt-6-luna)
+    ["schedule_preference"],
+])
+def test_v1_clear_of_a_kind_that_gets_a_new_value_in_the_same_utterance_is_dropped(monkeypatch, clear):
+    # Real model: the object in clear failed validation and the whole correction was lost; even as plain
+    # text, clear next to the new fact of the same kind was refused. Saving the new value already replaces the old.
+    _, facts, proposal = _proof(monkeypatch, CORRECTION, facts=[SATURDAY_FACT], clear=clear, kind="recommendation",
+                                verdict={"rejected": [], "kind_ok": True}, data=known_self(CORRECTION, [NIGHT]))
+    assert facts == [SATURDAY_FACT] and proposal.clear == [] and proposal.kind == "recommendation"
+
+
+def test_v1_correction_with_redundant_clear_is_saved_end_to_end(monkeypatch):
+    from commercial_reasoner.service import llm
+    _scripted(monkeypatch, [
+        json.dumps({"facts": [SATURDAY_FACT], "kind": "recommendation", "age_rule": False, "changes": [],
+                    "clear": [{"kind": "schedule_preference", "quote": "Mudei de ideia."}]}),
+        '{"rejected":[],"kind_ok":true}',
+        '{"response_text":"A turma de sábado de manhã combina com você.","technique":"SPIN","outcome":"continue",'
+        '"commitment_category":null}',
+        '{"supported":true,"asks_goal":false}',
+    ])
+    out = json.loads(serialize(reason(ReasonRequest.model_validate(known_self(CORRECTION, [NIGHT])),
+                                      llm.llm_generate, llm.llm_verify, llm.llm_extract)))
+    assert [f["value"] for f in out["state_update"]["set"]] == ["sábado de manhã"]
+    assert out["state_update"]["clear"] == []
+
+
+def test_v1_rejected_new_fact_never_erases_the_old_value_because_of_the_normalization(monkeypatch):
+    from commercial_reasoner.service import llm
+    _scripted(monkeypatch, [
+        json.dumps({"facts": [SATURDAY_FACT], "kind": "recommendation", "age_rule": False, "changes": [],
+                    "clear": [{"kind": "schedule_preference", "quote": "Mudei de ideia."}]}),
+        '{"rejected":["schedule_preference"],"kind_ok":true}',
+        '{"response_text":"Temos turmas.","technique":"SPIN","outcome":"continue","commitment_category":null}',
+        '{"supported":true,"asks_goal":false}',
+    ])
+    out = json.loads(serialize(reason(ReasonRequest.model_validate(known_self(CORRECTION, [NIGHT])),
+                                      llm.llm_generate, llm.llm_verify, llm.llm_extract)))
+    assert out["state_update"] == {"set": [], "clear": []}
+
+
+@pytest.mark.parametrize("clear,kept", [
+    ([{"kind": "goal", "quote": "Mudei de ideia."}], ["goal"]),  # sem fato novo: vira o kind e segue para a conferência
+    (["goal"], ["goal"]),
+])
+def test_v1_clear_without_a_new_value_still_reaches_the_proof(monkeypatch, clear, kept):
+    calls, _, proposal = _proof(monkeypatch, "Mudei de ideia. Não quero mais isso.", clear=clear,
+                                verdict={"rejected": [], "kind_ok": True}, data=known_self("x", [GOAL]))
+    assert proposal.clear == kept and len(calls) == 2
+
+
+@pytest.mark.parametrize("clear", [
+    [{"kind": "goal"}], [{"kind": "goal", "quote": "x", "extra": 1}], [{"kind": 7, "quote": "x"}],
+    [{"kind": "goal", "quote": 7}], [7], "goal",
+])
+def test_v1_any_other_clear_format_stays_invalid(monkeypatch, clear):
+    calls, facts, proposal = _proof(monkeypatch, "Mudei de ideia.", clear=clear, verdict=None,
+                                    data=known_self("x", [GOAL]))
+    assert facts == [] and proposal is None
+
+
+def test_v1_class_choice_clear_object_without_retraction_is_still_rejected(monkeypatch):
+    from commercial_reasoner.service import llm
+    _scripted(monkeypatch, [
+        json.dumps({"facts": [], "changes": [], "kind": "recommendation", "age_rule": False,
+                    "clear": [{"kind": "class_choice", "quote": "Qual turma combina comigo?"}]}),
+        '{"rejected":[],"kind_ok":true}',
+        '{"response_text":"Sábado.","technique":"SPIN","outcome":"continue","commitment_category":null}',
+        '{"supported":true,"asks_goal":false}',
+    ])
+    out = json.loads(serialize(reason(ReasonRequest.model_validate(
+        known_self("Qual turma combina comigo?", [NIGHT, CHOICE])), llm.llm_generate, llm.llm_verify, llm.llm_extract)))
+    assert out["state_update"] == {"set": [], "clear": []} and out["qualification_update"]["action"] == "hold"
+
+
+RESEARCH = "É para mim. Estou só pesquisando."
+RESEARCH_CHANGES = [{"id": "beneficiary", "op": "set", "value": "self", "quote": "É para mim."},
+                    {"id": "intent", "op": "set", "value": "research", "quote": "Estou só pesquisando."}]
+
+
+@pytest.mark.parametrize("drafts", [[("",), ("",)], [("Entendi, obrigada?",), ("",)]])
+def test_v1_pause_without_a_draft_delivers_the_fixed_text_and_keeps_pause(drafts):
+    # Real model: empty text twice on a research pause; the customer asked nothing, "Não tenho informação segura" is wrong.
+    out = call(payload(RESEARCH), changes=RESEARCH_CHANGES, kind="discovery", review=False,
+               generate=_generate_in_turn(*drafts))
+    assert out["qualification_update"]["action"] == "pause" and out["response_text"] == PAUSE
+    assert out["outcome"] == "continue" and out["pending"] is None
+    assert out["commitment_category"] in (None, "outro")
+    assert [c["id"] for c in out["qualification_update"]["changes"]] == ["beneficiary", "intent"]
+
+
+@pytest.mark.parametrize("name,message,kind,drafts", [
+    ("question", "É para mim. Estou só pesquisando. Quanto dura?", "discovery", [("",), ("",)]),
+    ("factual", RESEARCH, "factual", [("",), ("",)]),
+    ("vetoed text", RESEARCH, "discovery", [("Tudo bem.",), ("Sem problemas.",)]),
+    ("pending", RESEARCH, "discovery", [("Ok.", "a duração")] * 2),
+])
+def test_v1_pause_fixed_text_never_covers_a_question_a_vetoed_draft_or_a_pending(name, message, kind, drafts):
+    changes = [dict(c, quote=c["quote"]) for c in RESEARCH_CHANGES]
+    queue = iter([GeneratedTurn(response_text=t, **({"pending_topic": r[0]} if (r := rest) else {}))
+                  for t, *rest in drafts])
+    out = call(payload(message), changes=changes, kind=kind, review=False, generate=lambda _r: next(queue))
+    assert out["response_text"] != PAUSE
+
+
+def test_v1_a_bare_yes_after_the_pause_text_is_not_an_accepted_invitation():
+    data = known_self("Sim", history=[{"role": "user", "text": RESEARCH}, {"role": "bot", "text": PAUSE}])
+    out = call(data, kind="factual")
+    assert out["qualification_update"]["action"] == "hold" and out["qualification_update"]["changes"] == []

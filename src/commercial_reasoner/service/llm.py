@@ -718,6 +718,15 @@ def _llm_extract_qualification(req: ReasonRequest) -> list[dict]:
                               for f in facts if f["kind"] in profile
                               and (f["kind"], "set", f["value"]) not in same]
     facts = [f for f in facts if f["kind"] not in profile]
+    if isinstance(parsed["clear"], list):
+        # Models answer clear with {"kind", "quote"} objects; any other shape stays invalid.
+        parsed["clear"] = [c["kind"] if isinstance(c, dict) and set(c) == {"kind", "quote"}
+                           and isinstance(c["kind"], str) and isinstance(c["quote"], str) else c
+                           for c in parsed["clear"]]
+        # Saving the new value of the same kind already replaces the old one: the clear is redundant.
+        # If the proof rejects that fact, the old value stays; nothing is erased by this step.
+        new_values = {f["kind"] for f in facts}
+        parsed["clear"] = [c for c in parsed["clear"] if not (isinstance(c, str) and c in new_values)]
     try:
         proposal = TurnProposal.model_validate(parsed)
     except ValueError:

@@ -583,6 +583,7 @@ def _state_fields(req, changed, cleared, outcome, gen, pending_topic) -> dict:
 
 
 _CLARIFY_TEXT = "Só para esclarecer: o curso é para você ou para outra pessoa?"
+_PAUSE_TEXT = "Entendi. Se surgir alguma dúvida, é só perguntar."
 _QUALIFIED_HOLD = "Não tenho informação segura para responder a esse ponto agora."
 
 
@@ -701,10 +702,10 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
     if reply in AFFIRMATIVE | HEDGED:
         # No affirmative signal may complete a field or authorize a sale. A hedge
         # authorizes nothing; an affirmation only answers the adjacent invitation.
-        # The clarification leaves no focus, and a yes/no does not answer "you or someone else".
+        # The clarification and the pause text leave no focus; a yes/no answers neither of them.
         blocked = (blocked or reply in HEDGED or p.focus is not None
                    or not req.history or req.history[-1].role != "bot"
-                   or bare_reply(req.history[-1].text) == bare_reply(_CLARIFY_TEXT))
+                   or bare_reply(req.history[-1].text) in {bare_reply(_CLARIFY_TEXT), bare_reply(_PAUSE_TEXT)})
         kind = "factual"
     priority = ("schedule_preference" if kind == "recommendation" else
                 next((f.id for f in q.fields if f.id in AGE_FIELDS), None)
@@ -809,4 +810,8 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
     if plan.action == "ask" and not spoiled and verify is not None:
         # No draft survived, but the plan is to ask: the catalog question states nothing about the offer.
         return finish(qualification_question(plan.target, p.confirmed.get("beneficiary")), plan)
+    if (plan.action == "pause" and not spoiled and verify is not None and proposal is not None
+            and proposal.kind == "discovery" and "?" not in req.message):
+        # The customer asked nothing and no draft survived: a fixed courtesy, not "no safe information".
+        return finish(_PAUSE_TEXT, plan)
     return finish(_QUALIFIED_HOLD, decide(q, p, blocked=True))
