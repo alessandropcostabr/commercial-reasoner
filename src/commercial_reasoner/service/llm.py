@@ -725,6 +725,7 @@ def _clean_proposal(parsed: dict, req: ReasonRequest) -> tuple[TurnProposal, lis
                               "quote": item["quote"]})
             elif any(str(f["value"]).strip().casefold() != str(item["value"]).strip().casefold() for f in same):
                 clashing.add(item["id"])
+                lose(item)  # the discarded change may be the correction of a value in force
         else:
             moved.append(item)
     for f in facts:

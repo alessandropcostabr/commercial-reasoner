@@ -683,7 +683,8 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
                     and not any(f.kind == "class_choice" for f in verified)):
                 clear.append("class_choice")
             clashes = {c.id for c in changes}.intersection(f.kind for f in verified)
-            if clashes:  # same id in both slots: nothing of it enters
+            if clashes:  # same id in both slots: nothing of it enters, and the turn does not go on as if it did
+                insist = True
                 changes = [c for c in changes if c.id not in clashes]
                 verified = [f for f in verified if f.kind not in clashes]
             remaining = [

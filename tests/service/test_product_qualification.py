@@ -2176,3 +2176,27 @@ def test_v1_no_published_minimum_records_nothing_about_age(monkeypatch):
     out = _age_turn(monkeypatch, "É para minha filha Ana. Ela tem 17 anos e quer consertar motos.", None, None, rule=False)
     update = out["qualification_update"]
     assert update["changes"] == [] and update["action"] != "offer"
+
+
+# --- Codex review (P2) sobre 03b24c0: item descartado por colisão também segura o turno ---
+def test_v1_a_conflicting_change_that_corrects_a_value_in_force_holds_even_if_the_fact_repeats_it(monkeypatch):
+    # Fact repeats the schedule in force while the change carries a correction: both leave, the turn holds.
+    repeats = SATURDAY_FACT | {"value": NIGHT["value"], "quote": CORRECTION.split(". ")[0] + "."}
+    change = dict(SAT_CHANGE, quote="Só posso estudar sábado de manhã.")
+    message = CORRECTION
+    _, facts, proposal = _proof(monkeypatch, message, facts=[repeats], changes=[change], kind="discovery",
+                                data=known_self(message, [NIGHT]), verdict=OK)
+    assert facts == [] and proposal.changes == [] and proposal.kind == "inconclusive"
+
+
+@pytest.mark.parametrize("op,quote", [("decline", "Prefiro não dizer."), ("reopen", "Quero retomar.")])
+def test_v1_a_decline_or_reopen_colliding_with_a_fact_of_the_same_field_holds_the_turn(op, quote):
+    message = f"{quote} Quero trabalhar em clínica."
+    data = known_self(message)
+    if op == "reopen":
+        data["qualification"]["declined"] = ["goal"]
+    else:
+        data["qualification"].update(asked=["goal"], focus="goal")
+    out = call(data, changes=[{"id": "goal", "op": op, "quote": quote}], facts=[GOAL_QUOTE], kind="discovery")
+    update = out["qualification_update"]
+    assert update["changes"] == [] and update["action"] == "hold"
