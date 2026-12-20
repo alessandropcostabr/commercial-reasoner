@@ -2200,3 +2200,14 @@ def test_v1_a_decline_or_reopen_colliding_with_a_fact_of_the_same_field_holds_th
     out = call(data, changes=[{"id": "goal", "op": op, "quote": quote}], facts=[GOAL_QUOTE], kind="discovery")
     update = out["qualification_update"]
     assert update["changes"] == [] and update["action"] == "hold"
+
+
+@pytest.mark.parametrize("op", ["decline", "reopen"])
+@pytest.mark.parametrize("ident", [None, ["goal"], 7])
+def test_v1_a_refusal_with_a_malformed_field_id_still_holds_the_turn(monkeypatch, op, ident):
+    # Codex review (P2): the recognized operation holds even when the id cannot be read.
+    quote = "Prefiro não dizer meu objetivo."
+    bad = {"op": op, "quote": quote} if ident is None else {"id": ident, "op": op, "quote": quote}
+    _, _, proposal = _one(monkeypatch, quote + " Quero avançar.", changes=[INTENT_CHANGE, bad],
+                          data=known_self(quote + " Quero avançar."))
+    assert [c.id for c in proposal.changes] == ["intent"] and proposal.kind == "inconclusive"

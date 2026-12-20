@@ -405,9 +405,11 @@ def refusal_holds(q: Qualification, facts, field, value=None, op="set") -> bool:
     clear, an age item the policy collects, an impediment, or a correction of a value in force.
     A refused item on an empty field does not block.
     """
+    if isinstance(op, str) and op in INSISTING_OPS:
+        return True  # a refusal whose field id is malformed still must not be asked again
     if not isinstance(field, str) or not isinstance(op, str):
         return False
-    if op in INSISTING_OPS or field in IMPEDIMENTS:
+    if field in IMPEDIMENTS:
         return True
     if field in AGE_FIELDS and field in {f.id for f in q.fields}:
         return True
