@@ -168,14 +168,33 @@ def _check(slot):
     ("Aulas às quartas, das 19h às 22h.", "das 19h", True),
     ("Aulas às quartas, das 19h às 22h.", "de quarta das 19h às 22h", True),
     ("Aulas às quartas, 19h-22h.", "das 22h", False),
-    # período antes dos dias e relógio depois: a mesma opção (review P2)
+    # Forma irregular (começa por período, termina em dia, período duplo no meio): uma opção
+    # frouxa com todos os tokens da frase. Tudo o que é citado e está na frase vai ao revisor;
+    # a combinação inexistente (marcada "frouxa") também passa a chegar a ele, de propósito.
     ("Aulas à noite, às quartas, das 19h às 22h.", "de quarta às 19h", True),
     ("Aulas à noite, às quartas, das 19h às 22h.", "de quarta às 22h", False),
-    ("Aulas de manhã às quartas, 19h às sextas.", "de quarta às 19h", False),
+    ("Aulas de manhã às quartas, 19h às sextas.", "de quarta às 19h", True),  # frouxa
     ("Aulas à noite, às quartas às 19h e sextas às 20h.", "de sexta às 20h", True),
     ("Aulas à noite, às quartas às 19h e sextas às 20h.", "de quarta às 19h", True),
-    ("Aulas à noite, às quartas às 19h e sextas às 20h.", "de sexta às 19h", False),
-    ("Aulas à noite, às quartas e sextas, das 19h às 22h.", "de sexta às 19h", True),
+    ("Aulas à noite, às quartas às 19h e sextas às 20h.", "de sexta às 19h", True),  # frouxa
+    ("Aulas à noite, às quartas às 19h e sextas às 20h.", "de quarta às 22h", False),
+    ("Aulas às quartas de manhã e à noite nas sextas.", "de sexta à noite", True),
+    ("Aulas às quartas de manhã e à noite nas sextas.", "de quarta à noite", True),  # frouxa
+    ("Aulas às quartas de manhã e à noite nas sextas.", "de sexta à tarde", False),
+    ("Aulas às quartas de manhã e à noite nas sextas e sábados à tarde.", "de sábado à tarde", True),
+    ("Aulas às quartas de manhã e à noite nas sextas e sábados à tarde.", "de sexta à noite", True),
+    ("Aulas às quartas de manhã e à noite nas sextas e sábados à tarde.", "de sábado às 21h", False),
+    ("Aulas às quartas de manhã e à noite nas sextas e sábados à tarde.", "de domingo à tarde", False),
+    # forma regular: "quarta de manhã e à noite" (período duplo só no último grupo) segue estrita
+    ("Aulas às quartas de manhã e à noite.", "de quarta à noite", True),
+    ("Aulas às quartas de manhã e à noite, sábados à tarde.", "de sábado à noite", True),  # frouxa: T T no meio
+    ("Aulas às quartas de manhã, sábados à tarde.", "de sábado de manhã", False),
+    # dia e horário em frases/linhas separadas da MESMA fonte: uma opção frouxa
+    ("Dia: quarta.\nHorário: 19h.", "de quarta às 19h", True),
+    ("Dia: quarta.\nHorário: 19h.", "de quarta à noite", True),
+    ("Dia: quarta.\nHorário: 19h.", "de quarta às 21h", False),
+    ("Dia: quarta.\nHorário: 19h.", "de sábado às 19h", False),
+    ("Dia: sábado.\nQuarta às 9h.", "de sábado às 9h", False),  # incompleta não se mistura com completa
     ("Aulas de segunda a sexta, às 19h.", "de quarta às 19h", True),
     ("Aulas de segunda-feira a quarta-feira, às 19h.", "de quinta às 19h", False),
     # equivalências: plural, acento, 19h/19:00, dias compartilhando o período
@@ -198,6 +217,21 @@ def test_options_in_different_lines_and_items_stay_separate_r3(monkeypatch):
     req = _request("Quarta de manhã.", knowledge=item)
     assert _L._invented_schedule_check(req, _check("de sábado à noite")) is False
     assert _L._invented_schedule_check(req, _check("de quarta à noite")) is True
+
+
+def test_incomplete_sentences_never_join_across_sources_r3(monkeypatch):
+    item = [{"id": "1", "revision": "2026-12-13T12:00:00.000000Z", "question": "Horário?", "answer": "Horário: 19h."}]
+    req = _request("Dia: quarta.", knowledge=item)
+    assert _L._invented_schedule_check(req, _check("de quarta às 19h")) is True
+    req = _request("Dia: quarta. Horário: 19h.", knowledge=item)
+    assert _L._invented_schedule_check(req, _check("de quarta às 19h")) is False
+
+
+def test_class_code_in_a_title_covers_the_source_r3(monkeypatch):
+    offer = "Turma T-204\nQuarta 19h\nSábado 9h"
+    assert _guard(monkeypatch, offer, _check("T-204 de sábado de manhã")) is True
+    assert _guard(monkeypatch, offer, _check("T-999")) is False
+    assert _guard(monkeypatch, offer, _check("T-204 de sábado à noite")) is False
 
 
 def test_class_code_must_belong_to_the_same_option_r3(monkeypatch):

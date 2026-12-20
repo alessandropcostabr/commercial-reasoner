@@ -115,61 +115,69 @@ _DAY_RANGE = re.compile(rf"\b({'|'.join(_WEEK)})(?:-feira)?\s+(?:a|ate)\s+({'|'.
 
 def _expand_day_ranges(plain: str) -> str:
     """"segunda a sexta" vale para cada dia entre os dois."""
-    def days(m):
-        a, b = _WEEK.index(m.group(1)), _WEEK.index(m.group(2))
-        return " ".join(_WEEK[a:b + 1]) if a <= b else m.group(0)
-    return _DAY_RANGE.sub(days, plain)
+    return _DAY_RANGE.sub(lambda m: " ".join(_WEEK[_WEEK.index(m[1]):_WEEK.index(m[2]) + 1]) or m[0], plain)
 
 
 def _period_of(hour: int) -> str:
     return "manha" if hour < 12 else "tarde" if hour < 18 else "noite"
 
 
-def _new_option() -> dict:
-    return {"days": set(), "periods": set(), "clocks": set(), "trailing": False}
+def _tokens(chunk: str) -> list[tuple]:
+    """Dias (D) e horários (T) em ordem; "à noite, às 19h" (compatíveis e vizinhos) vale um T."""
+    out = []
+    for m in _SLOT_TOKEN.finditer(chunk):
+        kind, value = m.lastgroup, m.group(m.lastgroup)
+        if kind == "day":
+            out.append(("D", {value.rstrip("s")}, set(), set()))
+        elif kind == "period":
+            out.append(("T", set(), {value.rstrip("s")}, set()))
+        elif int(value) <= 23:
+            out.append(("T", set(), set(), {int(value)}))
+        else:
+            continue
+        a, b = out[-2:] if len(out) > 1 else out * 2
+        ps, cs = a[2] | b[2], a[3] | b[3]
+        if (out[1:] and a[0] == b[0] == "T" and ps and cs and not (a[2] and b[2])
+                and not (a[3] and b[3]) and {_period_of(h) for h in cs} <= ps):
+            out[-2:] = [("T", set(), ps, cs)]
+    return out
+
+
+def _option(tokens, codes) -> dict:
+    return {name: set().union(*(t[i] for t in tokens))
+            for i, name in ((1, "days"), (2, "periods"), (3, "clocks"))} | {"tokens": set(codes)}
+
+
+def _chunk_options(chunk: str) -> tuple[bool, list[dict]]:
+    """(completa, opções) de uma frase ou linha. Forma regular `(D+ T)+` (T duplo só no último
+    grupo: "quarta de manhã e à noite"): cada grupo é uma opção estrita. Qualquer outra forma com
+    dia e horário vira UMA opção frouxa com todos os tokens: o pareamento não se adivinha, a
+    dúvida fica com o revisor. Só dia ou só horário é incompleta."""
+    tokens, codes = _tokens(chunk), _CODE_TOKEN.findall(chunk)
+    kinds = "".join(t[0] for t in tokens)
+    if "D" in kinds and "T" in kinds:
+        if re.fullmatch(r"(?:D+T)*D+T+", kinds):
+            return True, [_option(tokens[m.start():m.end()], codes) for m in re.finditer(r"D+T+", kinds)]
+        return True, [_option(tokens, codes)]
+    return False, [_option(tokens, codes)] if tokens else []
 
 
 def _options(text: str) -> list[dict]:
-    """Opções (dia, período, relógio) de um texto, cada uma ligada só ao que veio com ela.
-
-    Uma opção nasce de um dia e do período/relógio que o acompanha na mesma frase ou linha:
-    "quarta de manhã e sábado à noite" são duas; "quartas e sextas à noite", duas com a mesma
-    noite; "à noite, às terças e quintas", idem. Frase, linha e item são independentes, e
-    `tokens` guarda os códigos ("T-204") do trecho. Dia sem período fica como opção só de dia.
-    """
-    options = []
+    """Opções de UMA fonte. Frases incompletas dela ("Dia: quarta." / "Horário: 19h.") formam uma
+    opção frouxa, sem se misturar com as completas nem com outra fonte. Código em linha sem dia
+    nem horário (título) vale para a fonte toda; em frase completa, só para as opções dela."""
+    options, partial, title = [], [], set()
     for chunk in re.split(r"(?<=[.;!?])\s+|\n+", _expand_day_ranges(_plain(text))):
-        group, found = None, []
-        for m in _SLOT_TOKEN.finditer(chunk):
-            kind, value = m.lastgroup, m.group(m.lastgroup)
-            if kind in ("range", "clock") and int(value) > 23:
-                continue
-            # "trailing": os dias vieram depois do período ("noite: quartas e quintas") e o
-            # compartilham; senão um dia novo depois de um período, ou um período novo depois
-            # dos dias que o seguiram, abre outra opção. Só o relógio que completa o período
-            # já dito ("à noite, às quartas, das 19h") fica na mesma opção.
-            completes = (kind in ("range", "clock") and group and not group["clocks"]
-                         and _period_of(int(value)) in group["periods"])
-            if group and ((kind == "day" and group["days"] and (group["periods"] or group["clocks"])
-                           and not group["trailing"])
-                          or (kind != "day" and group["trailing"] and not completes)):
-                found.append(group)
-                group = None
-            group = group or _new_option()
-            if completes:
-                group["trailing"] = False  # o relógio fechou a opção: o próximo dia abre outra
-            if kind == "day":
-                group["trailing"] |= bool(group["periods"])
-                group["days"].add(value.rstrip("s"))
-            elif kind == "period":
-                group["periods"].add(value.rstrip("s"))
-            else:
-                group["clocks"].add(int(value))
-                group["periods"].add(_period_of(int(value)))
-        found += [group] if group else [_new_option()]
-        tokens = set(_CODE_TOKEN.findall(chunk))
-        options += [{**o, "tokens": tokens} for o in found]
-    return options
+        complete, found = _chunk_options(chunk)
+        if complete:
+            options += found
+        elif found:
+            partial += found
+        else:
+            title |= set(_CODE_TOKEN.findall(chunk))
+    if partial:
+        options.append({k: set().union(*(o[k] for o in partial)) for k in partial[0]})
+    return [{**o, "tokens": o["tokens"] | title} for o in options] + [_option([], title)]
 
 
 def _cited_slots(sentence: str) -> list[dict]:
@@ -181,19 +189,18 @@ def _cited_slots(sentence: str) -> list[dict]:
         first = _CLASS_CODE.match(fragment)
         code = first.group(1) if first and re.search(r"\d", first.group(1)) and not re.fullmatch(
             r"\d{1,2}(?:h\d{0,2})?", first.group(1)) else None
-        for option in _options(fragment):
-            if code or option["days"] or option["periods"]:
-                slots.append({**option, "code": code and code.replace("-", "")})
+        options = _chunk_options(fragment)[1] or ([_option([], [])] if code else [])
+        slots += [{**o, "code": code and code.replace("-", "")} for o in options]
     return slots
 
 
 def _offered(slot: dict, options: list[dict]) -> bool:
     # Cada dia citado precisa estar numa opção que também traga o período, o relógio e o código.
-    # O período derivado de um relógio ("19h" é noite) já está em `periods`; o contrário não vale.
-    own = {_period_of(c) for c in slot["clocks"]}
+    # O relógio de uma opção implica o período dele ("19h" é noite); o contrário não vale.
     return all(
         any((day is None or day in o["days"])
-            and (slot["periods"] - own) <= o["periods"] and slot["clocks"] <= o["clocks"]
+            and slot["periods"] <= o["periods"] | {_period_of(c) for c in o["clocks"]}
+            and slot["clocks"] <= o["clocks"]
             and (not slot["code"] or slot["code"] in {t.replace("-", "") for t in o["tokens"]})
             for o in options)
         for day in slot["days"] or [None])
@@ -203,7 +210,9 @@ def _invented_schedule_check(req: ReasonRequest, draft: str) -> bool:
     """Frase de checagem que trata como existente uma turma que a oferta não traz.
 
     A turma só existe se dia, período, relógio e código vierem da MESMA opção de uma fonte
-    autorizada da oferta: playbook, itens de knowledge e rótulos dos fatos canônicos. Fala do
+    autorizada da oferta: playbook, itens de knowledge e rótulos dos fatos canônicos. O
+    pareamento só é estrito na forma inequívoca; forma irregular vira opção frouxa e o revisor
+    decide (ver `_chunk_options`). Fala do
     cliente (mensagem, histórico, fatos, outras conversas) é preferência, não oferta, e a fala
     do bot não conta, senão uma turma inventada antes se perpetua. Quem repete o pedido do
     cliente sem afirmar a turma ("que você pediu") ou pergunta se existe passa ao revisor.

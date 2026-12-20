@@ -7,9 +7,15 @@
   fonte da oferta (playbook, `knowledge`, rótulos dos fatos canônicos). Antes juntava as
   palavras de todas as fontes: "quarta de manhã" + "sábado à noite" autorizava "quarta à noite",
   a fala do cliente ("só posso quarta à noite") valia como oferta e "19:00" autorizava "21h".
-  O cliente pode repetir o pedido ("a turma que você pediu") e a pergunta de existência ("se há
-  turma à noite") continua indo ao revisor. Limite: só o dia/período/relógio/código, em frase
-  de checagem declarativa; afirmação direta e atributos do curso seguem com o revisor.
+  O pareamento estrito só vale para a forma inequívoca de uma frase (`(dia+ horário)+`, como
+  "quarta de manhã e sábado à noite" ou "quartas e sextas à noite"). Outra forma com dia e
+  horário ("à noite, às quartas, das 19h") vira uma opção frouxa com todos os tokens da frase, e
+  dia e horário em frases separadas da mesma fonte ("Dia: quarta. Horário: 19h.") também: tudo o
+  que está lá chega ao revisor, inclusive uma combinação inexistente. Nunca se cruzam fontes
+  nem itens. O cliente pode repetir o pedido ("a turma que você pediu") e a pergunta de
+  existência ("se há turma à noite") continua indo ao revisor. Limite: só dia, período,
+  relógio e código, em frase de checagem declarativa; afirmação direta e atributos do curso
+  seguem com o revisor.
 - Modelo e esforço de raciocínio só para o revisor (revisão do rascunho e conferência
   de conflito de fontes): `LLM_REVIEW_MODEL` (padrão: `LLM_MODEL`) e
   `LLM_REVIEW_EFFORT` (`none`, `low` ou `medium`; padrão: ausente). Sem as variáveis, o
