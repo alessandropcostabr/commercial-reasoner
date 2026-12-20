@@ -236,6 +236,10 @@ def test_v1_a_directed_item_the_proof_rejects_leaves_without_holding_or_degradin
     [json.dumps({"changes": [{**DECLINE, "quote": "Prefiro não informar a idade."}], "facts": []})],  # not literal
     [json.dumps({"changes": [{**DECLINE, "quote": "Quanto dura o curso?"}], "facts": []})],  # a question
     [json.dumps({"changes": [{**DECLINE, "extra": 1}], "facts": []})],
+    [json.dumps({"changes": [{**DECLINE, "op": ["decline"]}], "facts": []})],  # Codex review: unhashable op
+    [json.dumps({"changes": [{**DECLINE, "op": {"a": 1}}], "facts": []})],
+    [json.dumps({"changes": [{**DECLINE, "id": ["age_eligible"]}], "facts": []})],
+    [json.dumps({"changes": [], "facts": [{"kind": ["goal"], "value": "x", "source": "customer", "quote": "Prefiro"}]})],
     ['{"changes":["x"],"facts":["y",{"kind":"experience","value":"a","source":"customer","quote":"Quanto dura"}]}'],
     [json.dumps({"changes": [{"id": "age_eligible", "op": "set", "value": True, "quote": REFUSAL}], "facts": []})],
     [json.dumps({"changes": [{"id": "student_age", "op": "set", "value": 15, "quote": REFUSAL}], "facts": []})],

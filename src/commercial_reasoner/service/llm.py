@@ -855,8 +855,9 @@ def _directed_extraction(req: ReasonRequest, ask, parsed: dict, proposal: TurnPr
     changes, new_facts, seen = [], [], set()
     for item in answer["changes"]:
         name = item.get("id") if isinstance(item, dict) else None
-        if (name in targets and name not in seen and item.get("op") in {"set", "decline"} and literal(item)
-                and (item["op"] == "decline" or (name not in AGE_FIELDS | STATE_FIELDS and "value" in item))
+        op = item.get("op") if isinstance(item, dict) else None
+        if (name in targets and name not in seen and isinstance(op, str) and op in ("set", "decline") and literal(item)
+                and (op == "decline" or (name not in AGE_FIELDS | STATE_FIELDS and "value" in item))
                 and set(item) <= {"id", "op", "quote", "value"}):
             changes.append(item)
             seen.add(name)
