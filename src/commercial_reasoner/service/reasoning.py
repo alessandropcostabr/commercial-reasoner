@@ -609,12 +609,20 @@ def invites_price(text: str) -> bool:
     return bool(_PRICE_INVITE.match(" ".join(parts[-1].strip(" .!?,").split())))
 
 
+def _upfront(req) -> list:
+    return [p for p in req.grounded_facts.prices if p.modality.strip().lower() == "upfront"]
+
+
 def _price_text(req) -> str | None:
-    """Fixed text with the published upfront price(s), or None when the sources have none."""
-    values = [p.value for p in req.grounded_facts.prices if p.modality.strip().lower() == "upfront"]
-    if not values:
+    """Fixed text with the published upfront price(s), or None when it cannot be stated safely.
+
+    A description may carry a restriction (who the price is for, what it covers) that a fixed sentence
+    would drop, so a described price is never put in the fixed text: the drafts or the hold remain.
+    """
+    prices = _upfront(req)
+    if not prices or any((p.description or "").strip() for p in prices):
         return None
-    money = [f"R$ {v:,.2f}".replace(",", "_").replace(".", ",").replace("_", ".") for v in values]
+    money = [f"R$ {p.value:,.2f}".replace(",", "_").replace(".", ",").replace("_", ".") for p in prices]
     return f"O valor à vista do curso é {' ou '.join(money)}." if len(money) == 1 else (
         f"Os valores à vista do curso são {', '.join(money[:-1])} e {money[-1]}.")
 
@@ -757,7 +765,7 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
         # extractor's "inconclusive" does not block it, anything else that blocks still does.
         price_invite = (adjacent and reply in AFFIRMATIVE - _NOT_AFFIRMATIVE_ANSWER and not hard_block
                         and p.focus is None and invites_price(req.history[-1].text)
-                        and _price_text(req) is not None)
+                        and bool(_upfront(req)))
         blocked = ((blocked and not price_invite) or reply in HEDGED or p.focus is not None or not adjacent
                    or bare_reply(req.history[-1].text) in {bare_reply(_CLARIFY_TEXT), bare_reply(_PAUSE_TEXT)})
         kind = "factual"
@@ -873,7 +881,7 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
     if req._price_invite and not real_spoil and verify is not None:
         # The accepted invitation: no approved draft, so the published price in a fixed text (same gate).
         text = _price_text(req)
-        if check_response(text, canonical).decision != "block":
+        if text and check_response(text, canonical).decision != "block":
             return finish(text, plan)
     if plan.action == "ask" and verify is not None and (not spoiled or declarative):
         # No draft survived, but the plan is to ask: the catalog question states nothing about the offer.

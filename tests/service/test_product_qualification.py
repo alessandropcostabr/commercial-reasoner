@@ -2369,3 +2369,16 @@ def test_v1_a_yes_after_our_own_offer_invitation_is_still_a_hold_with_an_inconcl
     data["history"] = [{"role": "bot", "text": "Gostaria de conversar sobre o próximo passo?"}]
     out = call(data, kind="inconclusive", draft="Que bom.")
     assert out["qualification_update"]["action"] == "hold"
+
+
+def test_v1_a_described_price_is_never_put_in_the_fixed_text_because_the_description_may_restrict_it():
+    # Codex review (P2): "Somente para ex-alunos" would be lost by the fixed sentence.
+    restricted = {"prices": [{"modality": "upfront", "value": 1500.0, "description": "Somente para ex-alunos"}],
+                  "other_numbers": []}
+    out = call(_invite_data("Sim", prices=restricted), kind="inconclusive", draft="Texto vetado.", review=False)
+    assert "1.500" not in out["response_text"] and "vetado" not in out["response_text"]
+    assert out["qualification_update"]["action"] == "hold"
+    # With an approved draft the generator still answers (the reviewer sees the description).
+    out = call(_invite_data("Sim", prices=restricted), kind="inconclusive",
+               draft="O valor à vista é R$ 1.500,00, somente para ex-alunos.")
+    assert out["qualification_update"]["action"] == "answer" and "ex-alunos" in out["response_text"]
