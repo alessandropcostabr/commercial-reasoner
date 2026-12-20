@@ -2,6 +2,8 @@
 
 ## Em revisão
 
+- CI passa a medir cobertura de linhas e ramos dos testes sem LLM real, com relatório XML e integração SonarQube Cloud opcional; sem novo gate obrigatório.
+
 - A guarda de frase de checagem ("Preciso confirmar se a turma de quarta à noite...") só deixa
   passar a turma cujo dia, período, relógio e código (quando citado) vêm da mesma opção de uma
   fonte da oferta (playbook, `knowledge`, rótulos dos fatos canônicos). Antes juntava as
