@@ -298,10 +298,13 @@ e `hold` que não bloqueia nada) entrega só essa frase quando a fala apenas
 declarou algo, sem "?", sem pendência real nem conflito. Pergunta sem resposta,
 `hold` que bloqueia algo e encaminhamento deliberado seguem como antes.
 
-Recusa explícita do item perguntado, em frase sem "?" que diga "prefiro não" ou
-"não quero/vou" com um verbo de informar e o nome do item (idade, nome, objetivo,
-experiência, horário), vira `decline` mesmo que o extrator a omita. A citação é
-a frase literal e a conferência ainda decide.
+Quando há item perguntado ainda sem resposta e a primeira extração não diz nada
+sobre ele, uma segunda extração dirigida olha só esse item e a mesma fala
+(responde, recusa ou não trata). O resultado passa pelas mesmas validações de
+citação literal e pela conferência independente; reprovado, sai sem efeito e sem
+segurar o turno. Falha ou "não trata" mantêm a primeira extração. Não dispara
+para resposta curta ou hesitante ("Sim", "Talvez"), fala só com pergunta ou item
+já tratado, e itens de idade só podem ser recusados por ela, nunca respondidos.
 
 ## 4. Decisão em cada turno
 

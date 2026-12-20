@@ -391,35 +391,20 @@ def _same_value(a, b) -> bool:
     return str(a).strip().casefold() == str(b).strip().casefold()
 
 
-# ponytail: a literal, conservative reading of an explicit refusal to answer the item just asked. The
-# sentence must say "prefiro nao <verbo>" / "nao quero <verbo>" and name the asked item (idade, nome...).
-# It only proposes: the extraction proof still has to agree, and the engine's own checks still apply.
-# Widen it when a real transcript shows a missed phrasing; never loosen the item name.
-_QUOTE_LIMIT = 300  # Change.quote
-_REFUSAL_VERB = r"(?:confirmar|informar|dizer|responder|falar|passar|compartilhar|fornecer)"
-_REFUSES = re.compile(
-    rf"\b(?:(?:prefiro|prefere|gostaria de)\s+nao|nao\s+(?:quero|vou|pretendo))\s+{_REFUSAL_VERB}\b")
-_REFUSAL_TOPICS = {
-    "age_eligible": r"\b(?:idade|anos)\b", "student_age": r"\b(?:idade|anos)\b",
-    "contact_name": r"\bnome\b", "student_name": r"\bnome\b",
-    "goal": r"\b(?:objetivo|motivo)\b", "experience": r"\bexperiencia\b",
-    "schedule_preference": r"\b(?:horario|periodo|turno)\b",
-}
+def pending_targets(q: Qualification, message: str, said: set[str]) -> list[str]:
+    """Items just asked and still unanswered that the first extraction said nothing about.
 
-
-def explicit_refusals(q: Qualification, message: str) -> list[Change]:
-    """`decline` of the asked items the message refuses by name, quoting the refusing sentence."""
-    pending = [i for i in q.asked if i in _REFUSAL_TOPICS and i not in q.declined
-               and i not in {k.id for k in q.known}]
-    found = []
-    for sentence in re.findall(r"[^.!?]+[.!?]?", message):
-        text = _plain(sentence)
-        if "?" in sentence or not _REFUSES.search(text) or len(sentence.strip()) > _QUOTE_LIMIT:
-            continue  # a quote the contract cannot carry is no evidence
-        for item in pending:
-            if re.search(_REFUSAL_TOPICS[item], text) and all(c.id != item for c in found):
-                found.append(Change(id=item, op="decline", quote=sentence.strip()))
-    return found
+    `said` holds every id or kind the extraction touched (set, decline, clear, fact). The open focus is
+    the question just delivered; with no focus, the marks left in `asked`. Empty when a directed second
+    look would be useless: no question open, a bare reply (never an answer), or a message that only
+    asks. An age pair counts as one dimension.
+    """
+    if bare_reply(message) in AFFIRMATIVE | HEDGED:
+        return []
+    if not any("?" not in sentence for sentence in re.findall(r"[^.!?]+[.!?]?", message) if sentence.strip(" .!?,")):
+        return []
+    closed = {k.id for k in q.known} | set(q.declined) | said | (AGE_FIELDS if said & AGE_FIELDS else set())
+    return [item for item in ([q.focus] if q.focus else q.asked) if item not in closed]
 
 
 def corrects_current(q: Qualification, facts, field: str, value) -> bool:
