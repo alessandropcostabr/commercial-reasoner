@@ -800,11 +800,23 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
     # A real pending or source conflict, or a drafted text the reviewer vetoed, in any attempt:
     # no catalog-only fallback (a rejected draft stays a hold).
     spoiled = real_spoil = False
+    # The customer only declared something: asked nothing, so nothing is left unanswered if a step is
+    # carried by the engine's own sentence.
+    quiet = proposal is not None and proposal.kind == "discovery" and "?" not in req.message and verify is not None
+    # A hold that blocks nothing (no refusal, conflict or impediment): there is just nothing to ask or offer.
+    natural_hold = plan.action == "hold" and not blocked and p.fit != "fail"
     for attempt in range(2):
         req._attempt = attempt + 1
         req._qualification_plan = plan
         gen = generate(req) if verify is not None else GeneratedTurn(response_text="")
         outcome = gen.get("outcome", Outcome.CONTINUE)
+        if (outcome == Outcome.ESCALATE and gen.get("failed") and quiet
+                and (plan.action in {"ask", "offer", "pause"} or natural_hold)):
+            # A broken generation (error, invalid JSON) says nothing. Where the engine has its own sentence
+            # the customer is not handed off for it: it is the same as an empty draft.
+            outcome = Outcome.CONTINUE
+            gen = GeneratedTurn({k: v for k, v in gen.items() if k != "failed"} | {
+                "outcome": outcome, "response_text": ""})
         topic = gen.get("pending_topic")
         if (topic and outcome != Outcome.ESCALATE and proposal is not None
                 and proposal.kind == "discovery" and "?" not in req.message):
@@ -874,22 +886,22 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
         return finish(_QUALIFIED_HOLD, decide(q, p, outcome="close"), Outcome.CLOSE)
     if vetoes == 2 and missing_duration and not req.knowledge:
         return finish(_DURATION_NOTICE, decide(q, p, blocked=True), topic=req.message.strip())
-    # The customer only declared something (no question) and no pending or conflict exists: a veto of the
-    # drafts leaves nothing to say but the engine's own sentence, which states nothing about the offer.
-    declarative = (proposal is not None and proposal.kind == "discovery" and "?" not in req.message
-                   and not real_spoil and verify is not None)
+    # Every step with a sentence of the engine's own converges here when no draft is publishable (vetoed,
+    # empty, over the limit, no review or a broken generation): the drafts never go out and the sentence
+    # states nothing about the offer. A customer question left unanswered, a real pending or a conflict
+    # never gets it: the honest notice below stays right.
+    quiet = quiet and not real_spoil
     if req._price_invite and not real_spoil and verify is not None:
         # The accepted invitation: no approved draft, so the published price in a fixed text (same gate).
         text = _price_text(req)
         if text and check_response(text, canonical).decision != "block":
             return finish(text, plan)
-    if plan.action == "ask" and verify is not None and (not spoiled or declarative):
+    if plan.action == "ask" and verify is not None and (not spoiled or quiet):
         # No draft survived, but the plan is to ask: the catalog question states nothing about the offer.
         return finish(qualification_question(plan.target, p.confirmed.get("beneficiary")), plan)
-    if plan.action == "offer" and declarative:
+    if plan.action == "offer" and quiet:
         return finish(_OFFER_INVITE, plan)
-    if (plan.action == "pause" and not spoiled and verify is not None and proposal is not None
-            and proposal.kind == "discovery" and "?" not in req.message):
+    if (plan.action == "pause" or natural_hold) and quiet:
         # The customer asked nothing and no draft survived: a fixed courtesy, not "no safe information".
         return finish(_PAUSE_TEXT, plan)
     return finish(_QUALIFIED_HOLD, decide(q, p, blocked=True))

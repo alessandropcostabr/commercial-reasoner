@@ -879,7 +879,7 @@ def test_v1_profile_field_misplaced_in_facts_is_proposed_as_set_before_the_proof
              "quote": "Ela quer trabalhar em uma oficina."}],
             "changes": [], "clear": [], "kind": "discovery", "age_rule": False}),
         '{"rejected":[],"kind_ok":true}',
-        '{"response_text":"Entendi. Qual horário fica melhor para ela?","technique":"SPIN",'
+        '{"response_text":"Entendi, obrigado por contar.","technique":"SPIN",'
         '"outcome":"continue","commitment_category":null}',
         '{"supported":true,"asks_goal":false}',
     ])
@@ -1823,15 +1823,22 @@ def test_v1_pause_without_a_draft_delivers_the_fixed_text_and_keeps_pause(drafts
 @pytest.mark.parametrize("name,message,kind,drafts", [
     ("question", "É para mim. Estou só pesquisando. Quanto dura?", "discovery", [("",), ("",)]),
     ("factual", RESEARCH, "factual", [("",), ("",)]),
-    ("vetoed text", RESEARCH, "discovery", [("Tudo bem.",), ("Sem problemas.",)]),
-    ("pending", RESEARCH, "discovery", [("Ok.", "a duração")] * 2),
+    ("pending to a question", "É para mim. Estou só pesquisando. Quanto dura?", "discovery", [("Ok.", "a duração")] * 2),
 ])
-def test_v1_pause_fixed_text_never_covers_a_question_a_vetoed_draft_or_a_pending(name, message, kind, drafts):
+def test_v1_pause_fixed_text_never_covers_a_question_or_a_pending(name, message, kind, drafts):
     changes = [dict(c, quote=c["quote"]) for c in RESEARCH_CHANGES]
     queue = iter([GeneratedTurn(response_text=t, **({"pending_topic": r[0]} if (r := rest) else {}))
                   for t, *rest in drafts])
     out = call(payload(message), changes=changes, kind=kind, review=False, generate=lambda _r: next(queue))
     assert out["response_text"] != PAUSE
+
+
+def test_v1_pause_fixed_text_replaces_vetoed_drafts_after_a_declaration_without_question():
+    # Convergence: a vetoed draft never goes out, and a customer who asked nothing gets the engine's sentence.
+    changes = [dict(c, quote=c["quote"]) for c in RESEARCH_CHANGES]
+    queue = iter([GeneratedTurn(response_text="Tudo bem."), GeneratedTurn(response_text="Sem problemas.")])
+    out = call(payload(RESEARCH), changes=changes, kind="discovery", review=False, generate=lambda _r: next(queue))
+    assert out["response_text"] == PAUSE and out["qualification_update"]["action"] == "pause"
 
 
 def test_v1_a_bare_yes_after_the_pause_text_is_not_an_accepted_invitation():

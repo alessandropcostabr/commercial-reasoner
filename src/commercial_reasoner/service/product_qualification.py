@@ -391,6 +391,50 @@ def _same_value(a, b) -> bool:
     return str(a).strip().casefold() == str(b).strip().casefold()
 
 
+def pending_targets(q: Qualification, message: str, said: set[str]) -> list[str]:
+    """Items just asked and still unanswered that the first extraction said nothing about.
+
+    `said` holds every id or kind the extraction touched (set, decline, clear, fact). The open focus is
+    the question just delivered; with no focus, the marks left in `asked`. Empty when a directed second
+    look would be useless: no question open, a bare reply (never an answer), or a message that only
+    asks. An age pair counts as one dimension.
+    """
+    if bare_reply(message) in AFFIRMATIVE | HEDGED:
+        return []
+    if not any("?" not in sentence for sentence in re.findall(r"[^.!?]+[.!?]?", message) if sentence.strip(" .!?,")):
+        return []
+    closed = {k.id for k in q.known} | set(q.declined) | said | (AGE_FIELDS if said & AGE_FIELDS else set())
+    return [item for item in ([q.focus] if q.focus else q.asked) if item not in closed]
+
+
+# ponytail: function words that turn a declared advance into a negation, a condition or a contrast. A
+# closed class of the language, not a list of phrases; any of them keeps the model's label as it is.
+_NOT_A_PLAIN_DECLARATION = frozenset({
+    "nao", "nem", "nunca", "jamais", "se", "caso", "talvez", "depois", "mas", "porem", "ainda", "quando",
+    "sera", "senao",
+})
+
+
+def declares_only_advance(message: str, changes, facts, clear) -> bool:
+    """The message only declares that the person wants to move on: nothing else was extracted or asked.
+
+    A narrow structural reading used to settle the `factual` label of the extractor (it oscillates between
+    `factual` and `discovery` for the same words): no question mark, the one approved item is
+    `intent=advance` with a literal short quote, and what is left of the message besides that quote is at
+    most two words, none of them a negation, condition or contrast. A direct request has more words than
+    that; anything not clearly in this shape keeps the label as it came.
+    """
+    if "?" in message or facts or clear or len(changes) != 1:
+        return False
+    change = changes[0]
+    if (change.id, change.op, change.value) != ("intent", "set", "advance") or change.quote not in message:
+        return False
+    words = lambda text: re.findall(r"[a-z0-9]+", _plain(text))  # noqa: E731
+    rest = message.replace(change.quote, " ", 1)
+    return (len(words(change.quote)) <= 4 and len(words(rest)) <= 2
+            and not _NOT_A_PLAIN_DECLARATION.intersection(words(message)))
+
+
 def corrects_current(q: Qualification, facts, field: str, value) -> bool:
     """The item would have replaced a value already in force (known data or a recorded fact)."""
     current = [i.value for i in q.known if i.id == field] + [f.value for f in facts if f.kind == field]
