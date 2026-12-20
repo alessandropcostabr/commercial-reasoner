@@ -44,6 +44,24 @@ _THIRD_PERSON = re.compile(
     r"(?:filh[oa]|net[oa]|sobrinh[oa]|entead[oa]|esposa|marido|irma|irmao|alun[oa])\b")
 
 
+_QUOTE_EDGE = " \t\r\n.!,;:"
+
+
+def literal_quote(quote, message: str):
+    """The quote as literal evidence of the message.
+
+    Unchanged when it is already in the message. Otherwise, when it is only the spaces and the edge
+    punctuation (. ! , ; :) that make it differ, the trimmed text, which is literal. Nothing else is
+    repaired: another word, accent, order, an ellipsis inside, a cut in the middle or a "?" stay as they
+    came and fail the callers' own check. Every consumer of a quote reads it through this function's result,
+    applied once where the extraction enters (see `_literal_quotes` in llm.py).
+    """
+    if not isinstance(quote, str) or quote in message:
+        return quote
+    trimmed = quote.strip(_QUOTE_EDGE)
+    return trimmed if trimmed and trimmed in message else quote
+
+
 def bare_reply(text: str) -> str:
     """Normalized text of a short reply, to compare with AFFIRMATIVE and HEDGED."""
     return " ".join(_plain(text).split()).strip(" .!?,")

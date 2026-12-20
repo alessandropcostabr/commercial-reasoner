@@ -42,8 +42,8 @@ import httpx
 from .bant import _plain
 from .contract import CommitmentCategory, Outcome, ReasonRequest, Technique
 from .product_qualification import (
-    AGE_FIELDS, STATE_FIELDS, Change, TurnProposal, _same_value, declares_only_advance, pending_targets,
-    refusal_holds,
+    AGE_FIELDS, STATE_FIELDS, Change, TurnProposal, _same_value, declares_only_advance, literal_quote,
+    pending_targets, refusal_holds,
 )
 from .qualification import goal_asked_in, has_declared_goal, mentions_schedule
 from .reasoning import GeneratedTurn, ReplyReview, log_reason_decision
@@ -828,6 +828,18 @@ _DIRECTED_EXTRACTION = (
 )
 
 
+def _literal_quotes(items, message: str):
+    """Items of an extraction with each quote replaced by its literal form (see `literal_quote`).
+
+    The single place where model quotes enter: the proposal checks, the proof, the engine's evidence checks
+    and the facts of the state all read the quote that comes out of here, never the raw one.
+    """
+    if not isinstance(items, list):
+        return items
+    return [{**item, "quote": literal_quote(item["quote"], message)} if isinstance(item, dict) and "quote" in item
+            else item for item in items]
+
+
 def _directed_extraction(req: ReasonRequest, ask, parsed: dict, proposal: TurnProposal, facts: list[dict]):
     """Second, narrower extraction for the asked item the first one ignored.
 
@@ -848,6 +860,8 @@ def _directed_extraction(req: ReasonRequest, ask, parsed: dict, proposal: TurnPr
     answer = _extract_json(raw) if raw else None
     if not answer or not isinstance(answer.get("changes"), list) or not isinstance(answer.get("facts"), list):
         return None
+    answer = {**answer, "changes": _literal_quotes(answer["changes"], req.message),
+              "facts": _literal_quotes(answer["facts"], req.message)}
 
     def literal(item):
         quote = item.get("quote") if isinstance(item, dict) else None
@@ -899,6 +913,8 @@ def _llm_extract_qualification(req: ReasonRequest) -> list[dict]:
         return []
     # Extra top-level keys are never read, so they are dropped rather than failing the turn.
     parsed = {key: parsed[key] for key in keys}
+    parsed["facts"] = _literal_quotes(parsed["facts"], req.message)
+    parsed["changes"] = _literal_quotes(parsed["changes"], req.message)
     clean = _clean_proposal(parsed, req)
     if clean is None:
         return []
