@@ -804,7 +804,12 @@ _QUALIFICATION_PROOF = (
     "Se age_rule=true confira a regra explícita nas fontes e qualquer conversão de idade, inclusive a idade declarada "
     "convertida em age_eligible (true se atinge o mínimo publicado, false se não); aceite a conversão correta e "
     "reprove a que contradiz o mínimo publicado ou que não tem mínimo explícito. "
-    "kind_ok=false só se kind esconder pedido direto, dúvida de identidade, objeção ou resposta inconclusiva antes da sondagem. "
+    "kind_ok=false só se kind esconder pedido de natureza diferente da que ele declara: matrícula, preço, atendente "
+    "humano, objeção, dúvida de identidade ou resposta inconclusiva antes da sondagem. O pedido que o próprio kind "
+    "nomeia não esconde nada: recommendation é o rótulo certo do pedido de recomendação de turma ou horário "
+    '("qual turma combina comigo", "qual você recomenda") e factual, da pergunta factual sobre o curso (duração, idade '
+    "mínima, conteúdo); nesses casos kind_ok=true. Pergunta factual com pedido de matrícula ou de preço na mesma "
+    "fala continua kind_ok=false. "
     "Abertura geral (cumprimento, \"quero saber do curso\") e fala que só declara dado ou querer avançar, sem dúvida nem pedido, "
     "são discovery e não são pedido direto. "
     "Abertura geral (\"quero saber do curso\") não declara intent: research exige dizer que está só pesquisando ou "
@@ -925,6 +930,10 @@ def _llm_extract_qualification(req: ReasonRequest) -> list[dict]:
     second = _directed_extraction(req, ask, parsed, proposal, facts)
     if second is not None:
         (proposal, facts), directed = second
+    if proposal.kind == "factual" and declares_only_advance(req.message, proposal.changes, facts, proposal.clear):
+        # A bare declaration of advance is not a question, whatever the label said. Settled on the proposal,
+        # before the proof, so the proof judges the right label instead of rejecting a wrong `factual`.
+        proposal = proposal.model_copy(update={"kind": "discovery"})
     labels = [c.id for c in proposal.changes] + [f["kind"] for f in facts] + list(proposal.clear)
     if not (labels or proposal.age_rule):
         # Nothing to prove, whatever the kind: a doubt or a greeting only gets a sourced answer.
@@ -968,8 +977,6 @@ def _llm_extract_qualification(req: ReasonRequest) -> list[dict]:
     kept = [c for c in proposal.changes if c.id not in rejected]
     clear = [k for k in proposal.clear if k not in rejected]
     facts = [f for f in facts if f["kind"] not in rejected]
-    if kind == "factual" and declares_only_advance(req.message, kept, facts, clear):
-        kind = "discovery"  # a bare declaration of advance is not a question, whatever the label said
     req._qualification_proposal = proposal.model_copy(update={
         "changes": kept, "clear": clear,
         "kind": kind, "age_rule": proposal.age_rule and "age_rule" not in rejected,
