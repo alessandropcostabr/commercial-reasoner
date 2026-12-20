@@ -88,47 +88,163 @@ _CHECK_SENTENCE = re.compile(
     r"\b(?:preciso|precisamos|vou|vamos|irei|iremos|devo|devemos) (?:\w+ )?"
     r"(?:confirmar|verificar|checar|conferir|consultar)\b"
 )
-# ponytail: só dia da semana e período; atributo do curso ("horas de aula prática") fica com
-# o revisor, porque decidir se a frase pressupõe ou pergunta exige semântica.
-_SCHEDULE_WORD = re.compile(r"\b(?:segunda|terca|quarta|quinta|sexta|sabado|domingo|manha|tarde|noite)s?\b")
-_CLOCK = re.compile(r"\b([01]?\d|2[0-3])\s*(?:h|:\d\d)")
+# ponytail: só dia da semana, período, relógio e código; atributo do curso ("horas de aula
+# prática") fica com o revisor, porque decidir se a frase pressupõe ou pergunta exige semântica.
+_HM = r"(?:h\d{0,2}|:\d\d)"
+_SLOT_TOKEN = re.compile(
+    r"\b(?P<day>(?:segunda|terca|quarta|quinta|sexta|sabado|domingo)s?)\b"
+    r"|\b(?P<period>(?:manha|tarde|noite)s?)\b"
+    # faixa "19h às 22h" / "19-22h": só o início é o relógio; os períodos vão até antes do fim.
+    rf"|\b(?P<range>(?P<s>\d{{1,2}})(?:\s*{_HM})?\s*(?:as|a|ate|-)\s*(?P<e>\d{{1,2}})\s*(?P<em>{_HM}))"
+    rf"|\b(?P<clock>\d{{1,2}})\s*{_HM}"
+)
+_CLASS_CODE = re.compile(r"^\s*(?:(?:codigo|cod|id|numero|n|no)\.?\s+)?([a-z0-9]+(?:-[a-z0-9]+)*)\b")
+_CODE_TOKEN = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 # Turma tratada como existente ("se a turma de quarta à noite inclui..."); "se há turmas à
 # noite" pergunta pela existência e fica com o revisor.
 _DEFINITE_CLASS = re.compile(
     r"\b(?:a|na|da|pela|essa|nessa|dessa|esta|nesta|desta|sua) turma\b([^.,;!?]{0,40})"
 )
+# "a turma de quarta à noite que você pediu" repete o pedido do cliente, não afirma a turma.
+_CUSTOMER_REQUEST = re.compile(r"\bque (?:voce|vc|o senhor|a senhora)\b")
 
 
-def _schedule_words(text: str) -> set[str]:
-    plain = _plain(text)
-    words = {w.rstrip("s") for w in _SCHEDULE_WORD.findall(plain)}
-    for hour in map(int, _CLOCK.findall(plain)):
-        words.add("manha" if hour < 12 else "tarde" if hour < 18 else "noite")
-    return words
+_WEEK = ("segunda", "terca", "quarta", "quinta", "sexta", "sabado", "domingo")
+_ABBR = ("seg", "ter", "qua", "qui", "sex", "sab", "dom")
+_LINK = r"\s*(?:,|e|a|ate|ou)\s*"
+_ORD = r"[2-7](?:[ªº]|a\b)?"
+_AT_TIME = r"(?=\s*,?\s*(?:as?\s+)?(?:\d{1,2}\s*(?:h|:\d\d)|manha|tarde|noite))"
+_DAY_RANGE = re.compile(rf"\b({'|'.join(_WEEK)})(?:-feira)?\s+(?:a|ate)\s+({'|'.join(_WEEK)})(?:-feira)?\b")
+# Dia numerado ("2ª e 4ª feira") e abreviado ("seg e qua") só em contexto de dia: lista ou faixa
+# de dias, "feira" ou dia colado a um horário. "ter" verbo e "2ª parcela" ficam como estão.
+_NUMBERED = re.compile(
+    rf"\b{_ORD}(?:{_LINK}{_ORD})*\s*-?\s*feiras?\b|\b[2-7][ªº](?:{_LINK}[2-7][ªº])+|\b[2-7][ªº]{_AT_TIME}")
+_ABBR_LIST = re.compile(rf"\b(?:{'|'.join(_WEEK + _ABBR)})\b\.?(?:{_LINK}(?:{'|'.join(_WEEK + _ABBR)})\b\.?)+")
+_ABBR_TIME = re.compile(rf"\b(?:{'|'.join(a for a in _ABBR if a != 'ter')})\b\.?{_AT_TIME}")
+
+
+def _days_text(plain: str) -> str:
+    """Normaliza dia numerado/abreviado para o nome e expande "segunda a sexta"."""
+    plain = _NUMBERED.sub(lambda m: re.sub(r"\s*-?\s*feiras?\b", "", re.sub(
+        r"[2-7](?:[ªº]|a\b)?", lambda d: _WEEK[int(d[0][0]) - 2], m[0])), plain)
+    plain = _ABBR_LIST.sub(lambda m: re.sub(rf"\b({'|'.join(_ABBR)})\b\.?", lambda d: _WEEK[_ABBR.index(d[1])], m[0]), plain)
+    plain = _ABBR_TIME.sub(lambda m: _WEEK[_ABBR.index(m[0].strip(".").strip())], plain)
+    return _DAY_RANGE.sub(lambda m: " ".join(_WEEK[_WEEK.index(m[1]):_WEEK.index(m[2]) + 1]) or m[0], plain)
+
+
+def _period_of(hour: int) -> str:
+    return "manha" if hour < 12 else "tarde" if hour < 18 else "noite"
+
+
+def _tokens(chunk: str) -> list[tuple]:
+    """Dias (D) e horários (T) em ordem; "à noite, às 19h" (compatíveis e vizinhos) vale um T."""
+    out = []
+    for m in _SLOT_TOKEN.finditer(chunk):
+        kind = m.lastgroup
+        if kind == "day":
+            out.append(("D", {m[kind].rstrip("s")}, set(), set()))
+        elif kind == "period":
+            out.append(("T", set(), {m[kind].rstrip("s")}, set()))
+        elif int(m["s"] or m["clock"]) <= 23:
+            start = int(m["s"] or m["clock"])
+            # o fim exato ("12h") é exclusivo; com minutos ("12h30") o período dele já conta
+            end = int(m["e"] or 0) + bool(re.search(r"[1-9]", m["em"] or ""))
+            span = {_period_of(h) for h in range(start, end)}
+            out.append(("T", set(), span, {start}))
+        else:
+            continue
+        a, b = out[-2:] if len(out) > 1 else out * 2
+        pure, clocked = (a, b) if not a[3] else (b, a)
+        if (out[1:] and a[0] == b[0] == "T" and bool(a[3]) != bool(b[3])
+                and _period_of(min(clocked[3])) in pure[2]):
+            out[-2:] = [("T", set(), a[2] | b[2], a[3] | b[3])]
+    return out
+
+
+def _option(tokens, codes) -> dict:
+    return {name: set().union(*(t[i] for t in tokens))
+            for i, name in ((1, "days"), (2, "periods"), (3, "clocks"))} | {"tokens": set(codes)}
+
+
+def _chunk_options(chunk: str) -> tuple[bool, list[dict]]:
+    """(completa, opções) de uma frase ou linha. Forma regular `(D+ T)+` (T duplo só no último
+    grupo: "quarta de manhã e à noite"): cada grupo é uma opção estrita. Qualquer outra forma com
+    dia e horário vira UMA opção frouxa com todos os tokens: o pareamento não se adivinha, a
+    dúvida fica com o revisor. Só dia ou só horário é incompleta."""
+    tokens, codes = _tokens(chunk), _CODE_TOKEN.findall(chunk)
+    kinds = "".join(t[0] for t in tokens)
+    if "D" in kinds and "T" in kinds:
+        if re.fullmatch(r"(?:D+T)*D+T+", kinds):
+            return True, [_option(tokens[m.start():m.end()], codes) for m in re.finditer(r"D+T+", kinds)]
+        return True, [_option(tokens, codes)]
+    return False, [_option(tokens, codes)] if tokens else []
+
+
+def _options(text: str) -> list[dict]:
+    """Opções de UMA fonte. Frases incompletas dela ("Dia: quarta." / "Horário: 19h.") formam uma
+    opção frouxa, sem se misturar com as completas nem com outra fonte. Código em linha sem dia
+    nem horário (título) vale para a fonte toda; em frase completa, só para as opções dela."""
+    options, partial, title = [], [], set()
+    for chunk in re.split(r"(?<=[.;!?])\s+|\n+", _days_text(_plain(text))):
+        complete, found = _chunk_options(chunk)
+        if complete:
+            options += found
+        elif found:
+            partial += found
+        else:
+            title |= set(_CODE_TOKEN.findall(chunk))
+    if partial:
+        options.append({k: set().union(*(o[k] for o in partial)) for k in partial[0]})
+    return [{**o, "tokens": o["tokens"] | title} for o in options] + [_option([], title)]
+
+
+def _cited_slots(sentence: str) -> list[dict]:
+    """Turmas que a frase de checagem trata como existentes, com o que dizem delas."""
+    slots = []
+    for fragment in _DEFINITE_CLASS.findall(sentence):
+        if _CUSTOMER_REQUEST.search(fragment):
+            continue
+        first = _CLASS_CODE.match(fragment)
+        code = first.group(1) if first and re.search(r"\d", first.group(1)) and not re.fullmatch(
+            r"\d{1,2}(?:h\d{0,2})?", first.group(1)) else None
+        options = _chunk_options(_days_text(fragment))[1] or ([_option([], [])] if code else [])
+        slots += [{**o, "code": code and code.replace("-", "")} for o in options]
+    return slots
+
+
+def _offered(slot: dict, options: list[dict]) -> bool:
+    # Cada dia citado precisa estar numa opção que também traga o período, o relógio e o código.
+    # O relógio de uma opção implica o período dele ("19h" é noite); o contrário não vale.
+    return all(
+        any((day is None or day in o["days"])
+            and slot["periods"] <= o["periods"] | {_period_of(c) for c in o["clocks"]}
+            and slot["clocks"] <= o["clocks"]
+            and (not slot["code"] or slot["code"] in {t.replace("-", "") for t in o["tokens"]})
+            for o in options)
+        for day in slot["days"] or [None])
 
 
 def _invented_schedule_check(req: ReasonRequest, draft: str) -> bool:
-    """Frase de checagem que cita dia ou período que ninguém trouxe: turma inventada.
+    """Frase de checagem que trata como existente uma turma que a oferta não traz.
 
-    Fontes: mensagem e falas do cliente, estado comercial e fontes da oferta. A fala do
-    bot não conta, senão uma turma inventada antes se perpetua.
+    A turma só existe se dia, período, relógio e código vierem da MESMA opção de uma fonte
+    autorizada da oferta: playbook, itens de knowledge e rótulos dos fatos canônicos. O
+    pareamento só é estrito na forma inequívoca; forma irregular vira opção frouxa e o revisor
+    decide (ver `_chunk_options`). Fala do
+    cliente (mensagem, histórico, fatos, outras conversas) é preferência, não oferta, e a fala
+    do bot não conta, senão uma turma inventada antes se perpetua. Quem repete o pedido do
+    cliente sem afirmar a turma ("que você pediu") ou pergunta se existe passa ao revisor.
     """
     checks = [_plain(s) for s in re.split(r"(?<=[.!?])\s+", draft.strip())
               if not s.rstrip().endswith("?") and _CHECK_SENTENCE.search(_plain(s))]
-    cited = set().union(set(), *(_schedule_words(m) for s in checks for m in _DEFINITE_CLASS.findall(s)))
-    if not cited:
+    slots = [slot for s in checks for slot in _cited_slots(s)]
+    if not slots:
         return False
-    sources = [req.message, req.playbook or "",
-               req.grounded_facts.model_dump_json() if req.grounded_facts else "",
-               *(t.text for t in req.history if t.role == "user"),
-               # Só o que o cliente declarou: inferência da engine pode repetir a fala do bot.
-               *(f"{f.value} {f.evidence.quote if f.evidence else ''}"
-                 for f in (req.commercial_state.facts if req.commercial_state else ())
-                 if f.source == "customer"),
-               *(t.text for c in (req.contact_context.other_conversations if req.contact_context else ())
-                 for t in c.turns if t.role == "user"),
-               *(f"{i.question} {i.answer}" for i in req.knowledge or ())]
-    return not cited <= set().union(*map(_schedule_words, sources))
+    sources = [req.playbook or "",
+               *(f"{p.modality.replace('_', ' ')}. {p.description or ''}" for p in req.grounded_facts.prices),
+               *(f"{i.question}.\n{i.answer}" for i in req.knowledge or ())]
+    options = [o for text in sources for o in _options(text)]
+    return not all(_offered(slot, options) for slot in slots)
 
 
 _UNVERIFIED_OFFER_CLAIM = re.compile(
