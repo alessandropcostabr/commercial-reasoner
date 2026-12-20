@@ -730,6 +730,9 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
         _COURSE_DURATION.fullmatch(_flat(req.message).rstrip("?.! ")))
     missing_duration = duration_question and not _possible_duration(req)
     vetoes = 0
+    # A real pending or source conflict, or a drafted text the reviewer vetoed, in any attempt:
+    # no catalog-only fallback (a rejected draft stays a hold).
+    spoiled = False
     for attempt in range(2):
         req._attempt = attempt + 1
         req._qualification_plan = plan
@@ -756,6 +759,7 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
             else:
                 return finish("Entendi seu pedido.", decide(q, p, outcome="escalate"),
                               Outcome.ESCALATE, gen, topic)
+        spoiled = spoiled or bool(topic or conflict)
         if topic or conflict:
             outcome = Outcome.CONTINUE
             final_plan = decide(q, p, blocked=True)
@@ -775,6 +779,7 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
             req._retry_reason = "unsupported"
             continue
         draft = _without_forward_promise(draft, _V1_PROMISE)
+        drafted = bool(draft)
         if final_plan.action == "ask":
             draft = " ".join(filter(None, (draft, qualification_question(
                 final_plan.target, p.confirmed.get("beneficiary")))))
@@ -791,6 +796,7 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
         if draft and len(draft) <= 4000 and verify is not None:
             review = verify(req, draft)
             vetoes += review is not None and not review.supported
+            spoiled = spoiled or (drafted and not (review is not None and review.supported))
             if review is not None and review.supported:
                 return finish(" ".join(filter(None, (draft, notice if topic else ""))),
                               final_plan, outcome, gen, topic)
@@ -800,4 +806,7 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
         return finish(_QUALIFIED_HOLD, decide(q, p, outcome="close"), Outcome.CLOSE)
     if vetoes == 2 and missing_duration and not req.knowledge:
         return finish(_DURATION_NOTICE, decide(q, p, blocked=True), topic=req.message.strip())
+    if plan.action == "ask" and not spoiled and verify is not None:
+        # No draft survived, but the plan is to ask: the catalog question states nothing about the offer.
+        return finish(qualification_question(plan.target, p.confirmed.get("beneficiary")), plan)
     return finish(_QUALIFIED_HOLD, decide(q, p, blocked=True))

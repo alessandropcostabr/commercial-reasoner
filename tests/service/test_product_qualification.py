@@ -1565,3 +1565,99 @@ def test_v1_a_real_unsourced_question_still_becomes_a_pending(message, kind, top
     out = call(_opening(message), kind=kind, draft="Claro.", pending=topic)
     assert out["qualification_update"]["action"] == "hold"
     assert out["pending"]["reason"] == "missing_source"
+
+
+# --- Medição real (gpt-6-luna, revisão low) sobre #58 ---
+def test_v1_prompts_say_that_declaring_data_or_wanting_to_advance_is_discovery_not_a_direct_request():
+    from commercial_reasoner.service import llm
+    extraction = " ".join(llm._QUALIFICATION_EXTRACTION.split())
+    proof = " ".join(llm._QUALIFICATION_PROOF.split())
+    assert "fala que só declara dado ou interesse (inclusive querer avançar) sem dúvida nem pedido" in extraction
+    assert "são discovery e não são pedido direto" in proof and "Abertura geral" in proof
+
+
+def _advance_turn(monkeypatch, message, kind, kind_ok):
+    from commercial_reasoner.service import llm
+    change = {"id": "intent", "op": "set", "value": "advance", "quote": message.split(". ")[-1]}
+    _scripted(monkeypatch, [
+        json.dumps({"facts": [], "changes": [change], "clear": [], "kind": kind, "age_rule": False}),
+        json.dumps({"rejected": [], "kind_ok": kind_ok}),
+        '{"response_text":"Que bom.","technique":"SPIN","outcome":"continue","commitment_category":null}',
+        '{"supported":true,"asks_goal":false}',
+    ] * 2)
+    return json.loads(serialize(reason(ReasonRequest.model_validate(full(message, intent=None)),
+                                       llm.llm_generate, llm.llm_verify, llm.llm_extract)))
+
+
+def test_v1_wanting_to_advance_as_discovery_reaches_the_offer(monkeypatch):
+    out = _advance_turn(monkeypatch, "Gostei. Quero avançar.", "discovery", True)
+    assert out["qualification_update"]["action"] == "offer"
+    assert out["qualification_update"]["changes"][0]["value"] == "advance"
+
+
+@pytest.mark.parametrize("kind,kind_ok", [("factual", True), ("factual", False)])
+def test_v1_a_doubt_without_question_mark_is_never_turned_into_an_invitation(monkeypatch, kind, kind_ok):
+    # No fixed rule maps "quero avançar" to an offer: a pointed doubt in the same utterance stays a doubt.
+    out = _advance_turn(monkeypatch, "Quero avançar, me diz o preço.", kind, kind_ok)
+    assert out["qualification_update"]["action"] != "offer"
+    assert "próximo passo" not in out["response_text"]
+
+
+def test_v1_generation_prompt_tells_the_model_not_to_ask_anything_only_on_the_v1_path():
+    from commercial_reasoner.service import llm
+    req = ReasonRequest.model_validate(known_self("Oi."))
+    legacy = llm.build_messages(req)[0]["content"]
+    req._qualification_plan = QualificationUpdate.model_validate(FIXTURE["expected_update"])
+    req._qualification_profile = {}
+    v1 = llm.build_messages(req)[0]["content"]
+    assert "não pergunte nada, nem o nome" in v1 and "não pergunte nada, nem o nome" not in legacy
+
+
+def _generate_in_turn(*drafts):
+    """Um rascunho por tentativa: (texto, pending_topic opcional)."""
+    queue = iter(drafts)
+
+    def generate(_req):
+        text, *topic = next(queue)
+        return GeneratedTurn(response_text=text, **({"pending_topic": topic[0]} if topic else {}))
+    return generate
+
+
+@pytest.mark.parametrize("drafts", [
+    [("Claro! Qual nome posso usar para falar com você?",), ("", "informações gerais do curso")],  # medido
+    [("Claro! Qual nome posso usar?",), ("E qual é o seu nome?",)],
+    [("",), ("",)],
+])
+def test_v1_no_usable_draft_with_an_ask_plan_delivers_only_the_catalog_question(drafts):
+    out = call(_opening("Oi, é para mim. Quero saber do curso."), kind="discovery", review=False,
+               generate=_generate_in_turn(*drafts))
+    update = out["qualification_update"]
+    assert (update["action"], update["target"]) == ("ask", "contact_name")
+    assert out["response_text"] == "Como posso chamar você?" and out["pending"] is None
+
+
+@pytest.mark.parametrize("name,message,kind,drafts,outcome", [
+    ("real pending", "Oi, é para mim. Qual a modalidade das aulas?", "discovery",
+     [("Claro.", "a modalidade das aulas")] * 2, "continue"),
+    ("escalation", "Oi, é para mim. Quero saber do curso.", "discovery", [("Vou chamar.",)], "escalate"),
+])
+def test_v1_catalog_only_fallback_never_applies_after_a_pending_or_an_escalation(name, message, kind, drafts, outcome):
+    from commercial_reasoner.service.contract import Outcome
+    gens = [GeneratedTurn(response_text=t, **({"pending_topic": r[0]} if (r := rest) else {}),
+                          **({"outcome": Outcome.ESCALATE} if name == "escalation" else {}))
+            for t, *rest in drafts]
+    queue = iter(gens)
+    out = call(_opening(message), kind=kind, review=False, generate=lambda _r: next(queue))
+    assert out["outcome"] == outcome
+    assert out["response_text"] != "Como posso chamar você?"
+    if name == "real pending":
+        assert out["qualification_update"]["action"] == "hold" and out["response_text"].startswith("Não tenho")
+
+
+def test_v1_catalog_only_fallback_does_not_apply_to_other_plans_or_a_close():
+    from commercial_reasoner.service.contract import Outcome
+    answer = call(known_self("Onde fica a escola?"), review=False, draft="Fica no centro.")
+    assert answer["qualification_update"]["action"] == "hold" and "?" not in answer["response_text"]
+    closed = call(known_self("Obrigada, era só isso."), review=False,
+                  generate=lambda _r: GeneratedTurn(response_text="Até logo!", outcome=Outcome.CLOSE))
+    assert closed["outcome"] == "close" and "?" not in closed["response_text"]
