@@ -2114,3 +2114,15 @@ def test_v1_malformed_unhashable_items_leave_alone_without_aborting_the_turn(mon
                                                         "quote": "x"}], clear=[["goal"], {"a": 1}], verdict=OK,
                                     data=known_self("Quero avançar. Quero trabalhar em clínica."))
     assert [f["kind"] for f in facts] == ["goal"] and proposal is not None and proposal.changes == []
+
+
+@pytest.mark.parametrize("fact_", [
+    {"kind": "beneficiary", "value": "self", "quote": "é para mim"},  # sem source
+    {"kind": "beneficiary", "value": "self", "source": "customer", "quote": "é para mim", "x": 1},
+    {"kind": "beneficiary", "value": "self", "source": "customer", "quote": "é para mim?"},
+])
+def test_v1_a_malformed_beneficiary_fact_refuses_the_whole_utterance(monkeypatch, fact_):
+    # Codex review (P2): the other declarations must not survive against an unvalidated beneficiary.
+    message = "Oi, é para mim. Quero trabalhar em clínica."
+    _, facts, proposal = _one(monkeypatch, message, facts=[fact_, GOAL_QUOTE], data=_opening(message))
+    assert facts == [] and proposal is None

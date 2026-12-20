@@ -697,6 +697,8 @@ def _clean_proposal(parsed: dict, req: ReasonRequest) -> tuple[TurnProposal, lis
         if (isinstance(f, dict) and set(f) == _FACT_KEYS and isinstance(f["kind"], str)
                 and isinstance(f["quote"], str) and "?" not in f["quote"]):
             facts.append(f)
+        elif isinstance(f, dict) and f.get("kind") == "beneficiary":
+            return None  # a malformed beneficiary refuses the utterance, as one in changes does
         else:
             lose(f)
     raw = list(parsed["changes"])
