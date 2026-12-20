@@ -292,6 +292,17 @@ aprovado, sai um texto fixo com os preços à vista de `grounded_facts`. Sem
 preço à vista publicado, o convite não é reconhecido e o turno fica em `hold`.
 Nunca grava intenção, pagador ou turma.
 
+Sem rascunho publicável (vetado, vazio, sem revisão ou geração quebrada), o
+passo que tem frase própria do motor (`ask`, `offer`, `pause`, convite de preço
+e `hold` que não bloqueia nada) entrega só essa frase quando a fala apenas
+declarou algo, sem "?", sem pendência real nem conflito. Pergunta sem resposta,
+`hold` que bloqueia algo e encaminhamento deliberado seguem como antes.
+
+Recusa explícita do item perguntado, em frase sem "?" que diga "prefiro não" ou
+"não quero/vou" com um verbo de informar e o nome do item (idade, nome, objetivo,
+experiência, horário), vira `decline` mesmo que o extrator a omita. A citação é
+a frase literal e a conferência ainda decide.
+
 ## 4. Decisão em cada turno
 
 1. Priorizar pedido humano. Seguir o contrato vigente para matrícula direta,

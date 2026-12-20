@@ -391,6 +391,36 @@ def _same_value(a, b) -> bool:
     return str(a).strip().casefold() == str(b).strip().casefold()
 
 
+# ponytail: a literal, conservative reading of an explicit refusal to answer the item just asked. The
+# sentence must say "prefiro nao <verbo>" / "nao quero <verbo>" and name the asked item (idade, nome...).
+# It only proposes: the extraction proof still has to agree, and the engine's own checks still apply.
+# Widen it when a real transcript shows a missed phrasing; never loosen the item name.
+_REFUSAL_VERB = r"(?:confirmar|informar|dizer|responder|falar|passar|compartilhar|fornecer)"
+_REFUSES = re.compile(
+    rf"\b(?:(?:prefiro|prefere|gostaria de)\s+nao|nao\s+(?:quero|vou|pretendo))\s+{_REFUSAL_VERB}\b")
+_REFUSAL_TOPICS = {
+    "age_eligible": r"\b(?:idade|anos)\b", "student_age": r"\b(?:idade|anos)\b",
+    "contact_name": r"\bnome\b", "student_name": r"\bnome\b",
+    "goal": r"\b(?:objetivo|motivo)\b", "experience": r"\bexperiencia\b",
+    "schedule_preference": r"\b(?:horario|periodo|turno)\b",
+}
+
+
+def explicit_refusals(q: Qualification, message: str) -> list[Change]:
+    """`decline` of the asked items the message refuses by name, quoting the refusing sentence."""
+    pending = [i for i in q.asked if i in _REFUSAL_TOPICS and i not in q.declined
+               and i not in {k.id for k in q.known}]
+    found = []
+    for sentence in re.findall(r"[^.!?]+[.!?]?", message):
+        text = _plain(sentence)
+        if "?" in sentence or not _REFUSES.search(text):
+            continue
+        for item in pending:
+            if re.search(_REFUSAL_TOPICS[item], text) and all(c.id != item for c in found):
+                found.append(Change(id=item, op="decline", quote=sentence.strip()))
+    return found
+
+
 def corrects_current(q: Qualification, facts, field: str, value) -> bool:
     """The item would have replaced a value already in force (known data or a recorded fact)."""
     current = [i.value for i in q.known if i.id == field] + [f.value for f in facts if f.kind == field]

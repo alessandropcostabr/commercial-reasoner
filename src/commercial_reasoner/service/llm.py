@@ -41,7 +41,9 @@ import httpx
 
 from .bant import _plain
 from .contract import CommitmentCategory, Outcome, ReasonRequest, Technique
-from .product_qualification import STATE_FIELDS, Change, TurnProposal, refusal_holds
+from .product_qualification import (
+    STATE_FIELDS, Change, TurnProposal, _same_value, explicit_refusals, refusal_holds,
+)
 from .qualification import goal_asked_in, has_declared_goal, mentions_schedule
 from .reasoning import GeneratedTurn, ReplyReview, log_reason_decision
 
@@ -837,6 +839,16 @@ def _llm_extract_qualification(req: ReasonRequest) -> list[dict]:
     if clean is None:
         return []
     proposal, facts = clean
+    # The refusal of the item just asked, in the customer's own words, is recognized by a fixed rule when
+    # the extractor missed it; the proof below still has to agree.
+    extra = [c for c in explicit_refusals(req.qualification, req.message)
+             if all(x.id != c.id for x in proposal.changes) and c.id not in proposal.clear
+             and all(f["kind"] != c.id for f in facts)]
+    if extra and len(proposal.changes) + len(extra) <= 9:
+        proposal = proposal.model_copy(update={"changes": [*proposal.changes, *extra]})
+    else:
+        extra = []
+    synthetic = {c.id for c in extra}
     labels = [c.id for c in proposal.changes] + [f["kind"] for f in facts] + list(proposal.clear)
     if not (labels or proposal.age_rule):
         # Nothing to prove, whatever the kind: a doubt or a greeting only gets a sourced answer.
@@ -850,6 +862,15 @@ def _llm_extract_qualification(req: ReasonRequest) -> list[dict]:
             or not isinstance(rejected, list) or not all(isinstance(r, str) for r in rejected)):
         return []
     rejected = {r.strip() for r in rejected}
+    if "beneficiary" in rejected and any(
+            c.id == "beneficiary" and c.op == "set" and any(
+                k.id == "beneficiary" and _same_value(k.value, c.value) for k in req.qualification.known)
+            for c in proposal.changes):
+        # A re-proposal of the beneficiary already established changes nothing: its rejection leaves it
+        # alone instead of taking the whole utterance (and any refusal in it) down.
+        rejected.discard("beneficiary")
+        proposal = proposal.model_copy(update={"changes": [c for c in proposal.changes if c.id != "beneficiary"]})
+        labels.remove("beneficiary")
     # Models sometimes list the kind itself; any other unknown id fails the whole utterance.
     kind_labels = {"kind", proposal.kind}
     if not rejected <= {*labels, *kind_labels, "age_rule"} or "beneficiary" in rejected:
@@ -859,7 +880,8 @@ def _llm_extract_qualification(req: ReasonRequest) -> list[dict]:
     if "student_age" in rejected:
         # A reproved age takes a positive eligibility derived from it (a negative one is an impediment).
         rejected |= {c.id for c in proposal.changes if c.id == "age_eligible" and c.value is True}
-    gone = [c for c in proposal.changes if c.id in rejected]
+    # A refusal the engine proposed itself and the proof did not confirm just leaves: nobody claimed it.
+    gone = [c for c in proposal.changes if c.id in rejected and c.id not in synthetic]
     hold = (bool(rejected & set(proposal.clear))
             or any(refusal_holds(q, state, c.id, c.value, c.op) for c in gone)
             or any(refusal_holds(q, state, f["kind"], f["value"]) for f in facts if f["kind"] in rejected))
@@ -1037,9 +1059,11 @@ def _review_settings(base: str, model: str) -> tuple[str, str | None]:
 def llm_generate(req: ReasonRequest) -> GeneratedTurn:
     started = perf_counter()
     text = asyncio.run(_provider_request(req, build_messages(req), temperature=0.4, max_tokens=500))
+    # In v1 a broken generation is marked, so a fixed-text step can go on without it (see reasoning).
+    failed = {"failed": True} if req.qualification is not None else {}
     if text is None:
         log_reason_decision(req, "generation", "generation_unavailable", started)
-        return GeneratedTurn(response_text="", outcome=Outcome.ESCALATE)
+        return GeneratedTurn(response_text="", outcome=Outcome.ESCALATE, **failed)
 
     raw = text.strip()
     # Respostas explícitas de escalonamento continuam válidas. Só marcamos como
@@ -1056,6 +1080,7 @@ def llm_generate(req: ReasonRequest) -> GeneratedTurn:
     usable = isinstance(response_text, str) and response_text.strip()
     if not usable and "pending_topic" not in parsed:
         log_reason_decision(req, "generation", "generation_invalid", started)
+        parsed = {**parsed, **failed}
     return GeneratedTurn(**parsed)
 
 
