@@ -702,5 +702,54 @@
    "clear": [],
    "action": "ask"
   }
+ },
+ {
+  "name": "form-21",
+  "context": "age_eligible",
+  "message": "É para minha filha Ana. Ela tem 17 anos e quer consertar motos.",
+  "raw": {
+   "facts": [
+    {
+     "kind": "goal",
+     "value": "consertar motos",
+     "source": "customer",
+     "quote": "quer consertar motos"
+    }
+   ],
+   "changes": [
+    {
+     "id": "beneficiary",
+     "op": "set",
+     "value": "other",
+     "quote": "É para minha filha Ana"
+    },
+    {
+     "id": "student_name",
+     "op": "set",
+     "value": "Ana",
+     "quote": "É para minha filha Ana"
+    },
+    {
+     "id": "student_age",
+     "op": "set",
+     "value": 17,
+     "quote": "Ela tem 17 anos"
+    }
+   ],
+   "clear": [],
+   "kind": "discovery",
+   "age_rule": true
+  },
+  "expected": {
+   "changes": [
+    "beneficiary",
+    "student_name"
+   ],
+   "state": [
+    "goal"
+   ],
+   "clear": [],
+   "action": "ask"
+  }
  }
 ]

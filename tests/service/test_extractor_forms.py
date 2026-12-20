@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 
 import pytest
-from test_product_qualification import NIGHT, _opening, full, known_self, payload
+from test_product_qualification import NIGHT, _opening, age_data, full, known_self, payload
 
 from commercial_reasoner.service import llm
 from commercial_reasoner.service.contract import ReasonRequest, serialize
@@ -21,6 +21,9 @@ CONTEXTS = {
     "mother": payload,
     "opening": _opening,
     "known": known_self,
+    # Policy that collects age_eligible and not student_age, beneficiary not yet known.
+    "age_eligible": lambda m: age_data("age_eligible", age=None, fit="unknown", schedule=None,
+                                       beneficiary=False, message=m),
 }
 
 

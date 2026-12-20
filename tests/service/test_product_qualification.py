@@ -2126,3 +2126,53 @@ def test_v1_a_malformed_beneficiary_fact_refuses_the_whole_utterance(monkeypatch
     message = "Oi, é para mim. Quero trabalhar em clínica."
     _, facts, proposal = _one(monkeypatch, message, facts=[fact_, GOAL_QUOTE], data=_opening(message))
     assert facts == [] and proposal is None
+
+
+# --- Idade declarada vira age_eligible quando a política só coleta age_eligible (medição real, c88e3e4) ---
+def test_v1_extraction_prompt_converts_the_declared_age_with_the_published_minimum_review():
+    from commercial_reasoner.service import llm
+    extraction = " ".join(llm._QUALIFICATION_EXTRACTION.split())
+    proof = " ".join(llm._QUALIFICATION_PROOF.split())
+    assert "nunca invente o mínimo" in extraction and "compare com ele a idade declarada" in extraction
+    assert "age_eligible está configurado e student_age não, registre a idade declarada como age_eligible=true" in extraction
+    assert "Se os dois estão configurados, registre os dois." in extraction and "Nunca registre campo não configurado." in extraction
+    assert "use age_rule=false e nenhum age_eligible" in extraction and "não registra idade" in extraction
+    assert "Não deduza idade mínima" not in extraction
+    assert "convertida em age_eligible" in proof and "reprove a que contradiz o mínimo publicado" in proof
+
+
+def _age_turn(monkeypatch, message, age, eligible, *, rule=True):
+    """Extractor answering with the age it heard (student_age) or the converted eligibility."""
+    from commercial_reasoner.service import llm
+    quote = message.split(". ")[1].rstrip(".")
+    changes = [] if eligible is None else [{"id": "age_eligible", "op": "set", "value": eligible, "quote": quote}]
+    _scripted(monkeypatch, [
+        json.dumps({"facts": [], "changes": changes, "clear": [], "kind": "age_question" if rule else "discovery",
+                    "age_rule": rule}),
+        json.dumps({"rejected": [], "kind_ok": True}),
+        '{"response_text":"Entendi.","technique":"SPIN","outcome":"continue","commitment_category":null}',
+        '{"supported":true,"asks_goal":false}',
+    ] * 2)
+    data = age_data("age_eligible", age=None, fit="unknown", schedule=None, message=message)
+    return json.loads(serialize(reason(ReasonRequest.model_validate(data), llm.llm_generate, llm.llm_verify,
+                                       llm.llm_extract)))
+
+
+@pytest.mark.parametrize("message,eligible", [
+    ("É para minha filha Ana. Ela tem 17 anos e quer consertar motos.", True),
+    ("É para minha filha Ana. Ela tem 15 anos e quer consertar motos.", False),
+])
+def test_v1_declared_age_converted_to_age_eligible_is_recorded_and_never_invites_when_false(monkeypatch, message, eligible):
+    out = _age_turn(monkeypatch, message, None, eligible)
+    update = out["qualification_update"]
+    assert [(c["id"], c["value"]) for c in update["changes"]] == [("age_eligible", eligible)]
+    if eligible:
+        assert update["action"] not in {"hold", "offer"}
+    else:  # age impediment: the plan holds in identification, never invites
+        assert (update["action"], update["phase"]) == ("hold", "identificar")
+
+
+def test_v1_no_published_minimum_records_nothing_about_age(monkeypatch):
+    out = _age_turn(monkeypatch, "É para minha filha Ana. Ela tem 17 anos e quer consertar motos.", None, None, rule=False)
+    update = out["qualification_update"]
+    assert update["changes"] == [] and update["action"] != "offer"
