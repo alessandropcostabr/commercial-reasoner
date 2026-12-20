@@ -384,15 +384,17 @@ class TurnProposal(WireModel):
 
 def supported_changes(
     q: Qualification, proposal: TurnProposal, message: str, facts=(),
-) -> tuple[list[Change], list[str]]:
-    """Check structure and literal evidence after semantic verification.
+) -> tuple[list[Change], list[str], list[Change]]:
+    """Check structure and literal evidence after semantic verification, item by item.
 
-    Reject the whole proposal on a conflicting scope or an impossible operation. A change that
-    contradicts the integrator's verified record is the exception: only it is dropped, and its
-    id is returned so the reply can ask about that field while the turn's other evidence stays.
-    The provider must separately verify that the quote entails the operation.
+    Returns (accepted, conflicts, rejected). An invalid item leaves alone: nothing enters without
+    passing every check below, and the other items of the turn stay. The whole proposal is refused
+    only when the beneficiary itself is invalid (the other items depend on who the course is for).
+    A change that contradicts the integrator's verified record is dropped and its id returned so
+    the reply can say so while the turn's other evidence stays. The provider must separately verify
+    that the quote entails the operation.
     """
-    changes, conflicts = [], []
+    changes, conflicts, rejected = [], [], []
     known = {item.id: item.value for item in q.known}
     configured = {field.id: field for field in q.fields}
     beneficiary = known.get("beneficiary")
@@ -402,31 +404,38 @@ def supported_changes(
             if beneficiary is not None and beneficiary != change.value:
                 raise ValueError("beneficiary conflict requires a new scope")
             beneficiary = change.value
-    for change in proposal.changes:
+
+    def invalid(change: Change) -> str | None:
         if not change.quote.strip() or change.quote not in message or "?" in change.quote:
-            raise ValueError("invalid current evidence")
+            return "invalid current evidence"
         if bare_reply(change.quote) in AFFIRMATIVE | HEDGED:
-            raise ValueError("bare or hedged reply is inconclusive")
+            return "bare or hedged reply is inconclusive"
         # Decline, reopen and clear are the interlocutor's acts on the collection.
         if change.op == "set" and misattributed(change.id, change.quote, beneficiary):
-            raise ValueError("evidence attributed to the wrong person")
+            return "evidence attributed to the wrong person"
         field = configured.get(change.id)
         if field is None:
-            # Not collected by this policy (e.g. a payer): the extra item goes, the rest stays.
-            continue
+            return "not collected by this policy"  # e.g. a payer: the extra item goes, the rest stays
         if field.applies(beneficiary) is not True:
-            raise ValueError("inapplicable change")
+            return "inapplicable change"
         if change.op == "clear" and change.id not in known:
-            raise ValueError("nothing to clear")
+            return "nothing to clear"
         if change.op == "clear" and change.id == "beneficiary":
-            raise ValueError("scope change requires integrator")
+            return "scope change requires integrator"
         if change.op == "decline" and change.id in confirmed:
-            raise ValueError("decline requires a gap")
+            return "decline requires a gap"
         if change.op == "reopen" and change.id not in q.asked + q.declined:
-            raise ValueError("reopen requires a mark")
-        if (change.id == "age_eligible" and change.op == "set" and not proposal.age_rule):
-            raise ValueError("eligibility requires verified age rule")
-        if change.op in {"set", "clear"} and any(
+            return "reopen requires a mark"
+        if change.id == "age_eligible" and change.op == "set" and not proposal.age_rule:
+            return "eligibility requires verified age rule"
+        return None
+
+    for change in proposal.changes:
+        if invalid(change):
+            if change.id == "beneficiary":
+                raise ValueError("invalid beneficiary")
+            rejected.append(change)
+        elif change.op in {"set", "clear"} and any(
             item.id == change.id and item.source == "verified"
             and (change.op == "clear" or item.value != change.value)
             for item in q.known
@@ -435,8 +444,12 @@ def supported_changes(
             conflicts.append(change.id)
         else:
             changes.append(change)
+    if any(c.id == "student_age" for c in rejected):
+        # The eligibility derived from an age that did not stand does not stand either.
+        rejected += [c for c in changes if c.id == "age_eligible"]
+        changes = [c for c in changes if c.id != "age_eligible"]
     order = [field.id for field in q.ordered_fields]
-    return changes, sorted(conflicts, key=order.index)
+    return changes, sorted(conflicts, key=order.index), rejected
 
 
 VERIFIED_CONFLICT_NOTICE = {

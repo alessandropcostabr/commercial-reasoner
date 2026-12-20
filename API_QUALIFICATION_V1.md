@@ -314,7 +314,11 @@ ignorando mensagens intermediárias. O convite informativo não é `ask`.
    pertencer a outra SDR. Uma resposta sem pergunta é válida.
 6. Validar o texto final depois de revisão, preservando controles financeiros,
    citações e pendências. Proposta rejeitada não marca pergunta enviada.
-   Manter os dados independentes que o cliente declarou. Se a extensão
+   Manter os dados independentes que o cliente declarou: cada item da
+   extração é validado sozinho e o item inválido sai sem derrubar os demais
+   (um `decline`, `reopen` ou `clear` inválido mantém os outros itens, mas o
+   turno fica em `hold`). Só beneficiário inválido ou duplicado, resposta
+   ilegível e estouro de limite recusam a fala inteira. Se a extensão
    não puder ser calculada, devolver `action=hold`, sem alterações incertas
    ou pergunta, na primeira SDR se a fase for indeterminável. Se a saída
    exceder o orçamento, devolver `changes: []` e `state_update` vazio,

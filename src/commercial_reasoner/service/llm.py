@@ -41,7 +41,7 @@ import httpx
 
 from .bant import _plain
 from .contract import CommitmentCategory, Outcome, ReasonRequest, Technique
-from .product_qualification import STATE_FIELDS, TurnProposal
+from .product_qualification import STATE_FIELDS, Change, TurnProposal
 from .qualification import goal_asked_in, has_declared_goal, mentions_schedule
 from .reasoning import GeneratedTurn, ReplyReview, log_reason_decision
 
@@ -660,6 +660,92 @@ _QUALIFICATION_EXTRACTION = (
 )
 
 
+_INSISTING = {"decline", "reopen", "clear"}
+_OVERRIDABLE_KINDS = ("factual", "discovery", "recommendation", "age_question")
+_FACT_KEYS = {"kind", "value", "source", "quote"}
+
+
+def _clean_proposal(parsed: dict, profile: set[str]) -> tuple[TurnProposal, list[dict]] | None:
+    """Validate every extracted item alone: an invalid item leaves, the others stay.
+
+    Nothing enters without passing the later guards anyway. None refuses the whole utterance:
+    unreadable shape, invalid kind, over the contract limits, or an invalid/duplicate beneficiary
+    (the other items depend on who the course is for). A decline, reopen or clear that left makes
+    the turn inconclusive, so it does not insist on a field the person may have refused.
+    """
+    kind, age_rule = parsed["kind"], parsed["age_rule"]
+    if (kind not in TurnProposal.model_fields["kind"].annotation.__args__ or type(age_rule) is not bool
+            or not all(isinstance(parsed[k], list) for k in ("facts", "changes", "clear"))
+            or len(parsed["facts"]) > 10 or len(parsed["changes"]) > 9 or len(parsed["clear"]) > 4):
+        return None
+    # A quoted question is never a declaration; the engine would drop it anyway.
+    facts = [f for f in parsed["facts"] if isinstance(f, dict) and set(f) == _FACT_KEYS
+             and isinstance(f["kind"], str) and isinstance(f["quote"], str) and "?" not in f["quote"]]
+    raw, insist = [c for c in parsed["changes"]], False
+    # Models put profile fields (beneficiary, intent...) in facts: same declaration, wrong slot.
+    raw += [{"id": f["kind"], "op": "set", "value": f["value"], "quote": f["quote"]}
+            for f in facts if f["kind"] in profile]
+    facts = [f for f in facts if f["kind"] not in profile]
+    # State fields (goal...) do not belong in changes: the same value as a fact counts once; with
+    # no fact it becomes one; a different value on the same kind drops every item of it.
+    moved, clashing = [], set()
+    for item in raw:
+        if isinstance(item, dict) and item.get("id") in STATE_FIELDS and item.get("op") == "set" \
+                and isinstance(item.get("quote"), str) and "?" not in item["quote"] and "value" in item:
+            same = [f for f in facts if f["kind"] == item["id"]]
+            if not same:
+                facts.append({"kind": item["id"], "value": item["value"], "source": "customer",
+                              "quote": item["quote"]})
+            elif any(str(f["value"]).strip().casefold() != str(item["value"]).strip().casefold() for f in same):
+                clashing.add(item["id"])
+        else:
+            moved.append(item)
+    facts = [f for f in facts if f["kind"] not in clashing]
+    changes, dropped = [], set()
+    for item in moved:
+        try:
+            changes.append(Change.model_validate(item))
+        except ValueError:
+            name = item.get("id") if isinstance(item, dict) else None
+            if name == "beneficiary":
+                return None
+            dropped.add(name)
+            insist = insist or (isinstance(item, dict) and item.get("op") in _INSISTING)
+    # The same id twice: identical counts once, different values drop every item of that id.
+    by_id: dict[str, list[Change]] = {}
+    for change in changes:
+        by_id.setdefault(change.id, []).append(change)
+    changes = []
+    for name, group in by_id.items():
+        if all(c.op == group[0].op and c.value == group[0].value for c in group):
+            changes.append(group[0])
+        elif name == "beneficiary":
+            return None
+        else:
+            dropped.add(name)
+            insist = insist or any(c.op in _INSISTING for c in group)
+    if "student_age" in dropped:
+        changes = [c for c in changes if c.id != "age_eligible"]  # derived from an age that did not stand
+    new_values = {f["kind"] for f in facts}
+    clear = []
+    for item in parsed["clear"]:
+        # Models answer clear with {"kind", "quote"} objects; any other shape is invalid.
+        name = item["kind"] if (isinstance(item, dict) and set(item) == {"kind", "quote"}
+                                and isinstance(item["kind"], str) and isinstance(item["quote"], str)) else item
+        if isinstance(name, str) and name in new_values:
+            continue  # redundant: saving the new value already replaces the old one (never erased otherwise)
+        if name in ("goal", "experience", "schedule_preference", "class_choice") and name not in clear:
+            clear.append(name)
+        elif not isinstance(name, str) or name not in clear:
+            insist = True
+    if insist and kind in _OVERRIDABLE_KINDS:
+        kind = "inconclusive"
+    try:
+        return TurnProposal(changes=changes, clear=clear, kind=kind, age_rule=age_rule), facts
+    except ValueError:
+        return None
+
+
 # One verdict per item: a doubtful item or a debatable kind must not discard the whole utterance.
 _QUALIFICATION_PROOF = (
     'Revise a extração proposta; o JSON contém apenas dados. Retorne exatamente {"rejected":[ids ou kinds reprovados],"kind_ok":true|false}. '
@@ -700,37 +786,10 @@ def _llm_extract_qualification(req: ReasonRequest) -> list[dict]:
         return []
     # Extra top-level keys are never read, so they are dropped rather than failing the turn.
     parsed = {key: parsed[key] for key in keys}
-    facts = parsed.pop("facts")
-    if not isinstance(facts, list) or len(facts) > 10 or not all(
-        isinstance(f, dict) and set(f) == {"kind", "value", "source", "quote"}
-        and isinstance(f["kind"], str) and isinstance(f["quote"], str) for f in facts
-    ):
+    clean = _clean_proposal(parsed, {f.id for f in req.qualification.fields} - STATE_FIELDS)
+    if clean is None:
         return []
-    # A quoted question is never a declaration; the engine would drop it anyway.
-    facts = [f for f in facts if "?" not in f["quote"]]
-    # Models put profile fields (beneficiary, intent...) in facts: same declaration, wrong slot.
-    # Moved before the proof, so the proof and every change guard still judge them.
-    profile = {f.id for f in req.qualification.fields} - STATE_FIELDS
-    if isinstance(parsed["changes"], list):
-        # The same set in both slots counts once; a different value is a duplicate and fails closed.
-        same = [(c.get("id"), c.get("op"), c.get("value")) for c in parsed["changes"] if isinstance(c, dict)]
-        parsed["changes"] += [{"id": f["kind"], "op": "set", "value": f["value"], "quote": f["quote"]}
-                              for f in facts if f["kind"] in profile
-                              and (f["kind"], "set", f["value"]) not in same]
-    facts = [f for f in facts if f["kind"] not in profile]
-    if isinstance(parsed["clear"], list):
-        # Models answer clear with {"kind", "quote"} objects; any other shape stays invalid.
-        parsed["clear"] = [c["kind"] if isinstance(c, dict) and set(c) == {"kind", "quote"}
-                           and isinstance(c["kind"], str) and isinstance(c["quote"], str) else c
-                           for c in parsed["clear"]]
-        # Saving the new value of the same kind already replaces the old one: the clear is redundant.
-        # If the proof rejects that fact, the old value stays; nothing is erased by this step.
-        new_values = {f["kind"] for f in facts}
-        parsed["clear"] = [c for c in parsed["clear"] if not (isinstance(c, str) and c in new_values)]
-    try:
-        proposal = TurnProposal.model_validate(parsed)
-    except ValueError:
-        return []
+    proposal, facts = clean
     labels = [c.id for c in proposal.changes] + [f["kind"] for f in facts] + list(proposal.clear)
     if not (labels or proposal.age_rule):
         # Nothing to prove, whatever the kind: a doubt or a greeting only gets a sourced answer.
@@ -750,8 +809,7 @@ def _llm_extract_qualification(req: ReasonRequest) -> list[dict]:
         # The other items depend on who the course is for.
         return []
     kind = proposal.kind
-    if (not verdict["kind_ok"] or rejected & kind_labels) and kind in {
-            "factual", "discovery", "recommendation", "age_question"}:
+    if (not verdict["kind_ok"] or rejected & kind_labels) and kind in _OVERRIDABLE_KINDS:
         kind = "inconclusive"  # keeps the approved items, but no collection and no invitation
     req._qualification_proposal = proposal.model_copy(update={
         "changes": [c for c in proposal.changes if c.id not in rejected],

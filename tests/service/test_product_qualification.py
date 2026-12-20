@@ -966,7 +966,7 @@ def test_v1_extra_extraction_keys_are_ignored_and_question_facts_dropped_before_
     assert calls[1].startswith("Revise a extração")
 
 
-def test_v1_profile_field_with_two_values_in_two_slots_fails_closed(monkeypatch):
+def test_v1_profile_field_with_two_values_in_two_slots_drops_every_item_of_that_id(monkeypatch):
     from commercial_reasoner.service import llm
     quote = "Só estou pesquisando por enquanto."
     calls = _scripted(monkeypatch, [
@@ -978,8 +978,9 @@ def test_v1_profile_field_with_two_values_in_two_slots_fails_closed(monkeypatch)
     ])
     out = json.loads(serialize(reason(ReasonRequest.model_validate(full(quote, intent=None)),
                                       llm.llm_generate, llm.llm_verify, llm.llm_extract)))
-    assert (out["qualification_update"]["changes"], out["qualification_update"]["action"]) == ([], "hold")
-    assert not any(c.startswith("Revise a extração") for c in calls)
+    # The same id with two values: every item of that id leaves, neither value is recorded.
+    assert out["qualification_update"]["changes"] == [] and out["state_update"]["set"] == []
+    assert not any(c.startswith("Revise a extração") for c in calls)  # nothing left to prove
 
 
 @pytest.mark.parametrize("message,human", [
@@ -1012,7 +1013,8 @@ def test_v1_fact_kind_must_be_text_before_normalization_review_p2(monkeypatch, k
     ])
     out = json.loads(serialize(reason(ReasonRequest.model_validate(known_self("Quero trabalhar.")),
                                       llm.llm_generate, llm.llm_verify, llm.llm_extract)))
-    assert (out["qualification_update"]["changes"], out["qualification_update"]["action"]) == ([], "hold")
+    # The fact whose kind is not text leaves alone; nothing is recorded and nothing is left to prove.
+    assert out["qualification_update"]["changes"] == [] and out["state_update"]["set"] == []
     assert not any(c.startswith("Revise a extração") for c in calls)
 
 
@@ -1348,11 +1350,13 @@ def test_v1_verified_age_conflict_blocks_the_dependent_offer_with_a_notice():
     _notice(out, "idade")
 
 
-def test_v1_verified_conflict_with_other_invalid_evidence_still_rejects_everything():
-    out = call(known_self("Meu nome é Ana."), kind="discovery", changes=[
+def test_v1_verified_conflict_with_other_invalid_evidence_leaves_only_the_invalid_item_out():
+    # Item by item: the invalid intent leaves, the conflict keeps its notice and the fact of the turn stays.
+    out = call(known_self("Meu nome é Ana. Quero trabalhar em clínica."), kind="discovery", facts=[GOAL_QUOTE], changes=[
         NAME_CONFLICT, {"id": "intent", "op": "set", "value": "advance", "quote": "texto que não está na fala"}])
     assert out["qualification_update"]["changes"] == [] and out["qualification_update"]["action"] == "hold"
-    assert "cadastro" not in out["response_text"]
+    assert [f["kind"] for f in out["state_update"]["set"]] == ["goal"]
+    assert "consta no cadastro" in out["response_text"]
 
 
 def test_v1_same_value_as_the_verified_record_is_not_a_conflict():
@@ -1531,11 +1535,13 @@ def test_v1_payer_outside_the_policy_drops_only_that_item():
     assert [f["kind"] for f in out["state_update"]["set"]] == ["goal"]
 
 
-def test_v1_inapplicable_field_still_rejects_the_whole_proposal():
-    # student_name only applies to another person: for "self" it contradicts the scope.
+def test_v1_inapplicable_field_leaves_alone_and_the_rest_of_the_turn_stays():
+    # student_name only applies to another person: for "self" the item leaves, the goal of the turn stays.
     change = {"id": "student_name", "op": "set", "value": "Ana", "quote": "Sou a Ana."}
-    out = call(known_self("Sou a Ana."), changes=[change], facts=[GOAL | {"quote": "Sou a Ana."}], kind="discovery")
-    assert out["qualification_update"]["changes"] == [] and out["qualification_update"]["action"] == "hold"
+    out = call(known_self("Sou a Ana. Quero trabalhar em clínica."), changes=[change], facts=[GOAL_QUOTE],
+               kind="discovery")
+    assert out["qualification_update"]["changes"] == []
+    assert [f["kind"] for f in out["state_update"]["set"]] == ["goal"]
 
 
 # --- Abertura geral não vira pendência por tópico que o cliente não perguntou ---
@@ -1758,12 +1764,20 @@ def test_v1_clear_without_a_new_value_still_reaches_the_proof(monkeypatch, clear
 
 @pytest.mark.parametrize("clear", [
     [{"kind": "goal"}], [{"kind": "goal", "quote": "x", "extra": 1}], [{"kind": 7, "quote": "x"}],
-    [{"kind": "goal", "quote": 7}], [7], "goal",
+    [{"kind": "goal", "quote": 7}], [7], ["desconhecido"],
 ])
-def test_v1_any_other_clear_format_stays_invalid(monkeypatch, clear):
-    calls, facts, proposal = _proof(monkeypatch, "Mudei de ideia.", clear=clear, verdict=None,
-                                    data=known_self("x", [GOAL]))
-    assert facts == [] and proposal is None
+def test_v1_any_other_clear_format_leaves_alone_and_holds_the_turn(monkeypatch, clear):
+    # Item by item: the invalid clear leaves; an invalid clear makes the turn inconclusive (hold).
+    _, facts, proposal = _proof(monkeypatch, "Mudei de ideia.", clear=clear, verdict=None, kind="discovery",
+                                data=known_self("x", [GOAL]))
+    assert facts == [] and proposal.clear == [] and proposal.kind == "inconclusive"
+
+
+def test_v1_clear_that_is_not_a_list_still_refuses_the_whole_utterance(monkeypatch):
+    from commercial_reasoner.service import llm
+    _scripted(monkeypatch, ['{"facts":[],"changes":[],"clear":"goal","kind":"discovery","age_rule":false}'])
+    req = ReasonRequest.model_validate(known_self("x", [GOAL]))
+    assert llm.llm_extract(req) == [] and req._qualification_proposal is None
 
 
 def test_v1_class_choice_clear_object_without_retraction_is_still_rejected(monkeypatch):
@@ -1814,3 +1828,161 @@ def test_v1_a_bare_yes_after_the_pause_text_is_not_an_accepted_invitation():
     data = known_self("Sim", history=[{"role": "user", "text": RESEARCH}, {"role": "bot", "text": PAUSE}])
     out = call(data, kind="factual")
     assert out["qualification_update"]["action"] == "hold" and out["qualification_update"]["changes"] == []
+
+
+# --- Regra geral: cada item é validado sozinho; o item inválido sai e os demais continuam ---
+OK = {"rejected": [], "kind_ok": True}
+SAT_CHANGE = {"id": "schedule_preference", "op": "set", "value": "sábado de manhã",
+              "quote": "Só posso estudar sábado de manhã."}
+INTENT_CHANGE = {"id": "intent", "op": "set", "value": "advance", "quote": "Quero avançar."}
+
+
+def _one(monkeypatch, message, *, changes=(), facts=(), clear=(), kind="discovery", age_rule=False, data=None):
+    return _proof(monkeypatch, message, changes=changes, facts=facts, clear=clear, kind=kind, age_rule=age_rule,
+                  verdict=OK, data=data or known_self(message, [NIGHT]))
+
+
+def test_v1_state_field_repeated_in_changes_with_the_same_value_counts_once(monkeypatch):
+    # Real model: the same schedule came as a fact and as changes {"id": "schedule_preference", "op": "set"}.
+    _, facts, proposal = _one(monkeypatch, CORRECTION, facts=[SATURDAY_FACT], changes=[SAT_CHANGE], kind="recommendation")
+    assert facts == [SATURDAY_FACT] and proposal.changes == [] and proposal.kind == "recommendation"
+
+
+def test_v1_state_field_only_in_changes_becomes_a_fact_with_the_same_quote(monkeypatch):
+    _, facts, proposal = _one(monkeypatch, CORRECTION, changes=[SAT_CHANGE], kind="recommendation")
+    assert facts == [SATURDAY_FACT] and proposal.changes == []
+
+
+def test_v1_state_field_with_different_values_in_both_slots_drops_every_item_of_it(monkeypatch):
+    other = dict(SAT_CHANGE, value="à noite")
+    calls, facts, proposal = _one(monkeypatch, CORRECTION, facts=[SATURDAY_FACT], changes=[other], kind="recommendation")
+    assert facts == [] and proposal.changes == [] and len(calls) == 1  # nothing left to prove
+
+
+@pytest.mark.parametrize("bad", [{"id": "intent", "op": "set", "value": "advance"},  # sem citação
+                                 {"id": "intent", "op": "set", "value": "nunca", "quote": "Quero avançar."},
+                                 {"id": "intent", "op": "set", "value": "advance", "quote": "Quero avançar.", "x": 1},
+                                 {"id": "desconhecido", "op": "set", "value": "a", "quote": "Quero avançar."},
+                                 "texto", 7, None])
+def test_v1_an_invalid_change_leaves_alone_and_the_valid_ones_stay(monkeypatch, bad):
+    good = {"id": "contact_name", "op": "set", "value": "Ana", "quote": "Sou a Ana."}
+    data = known_self("Sou a Ana. Quero avançar.")
+    data["qualification"]["known"] = [i for i in data["qualification"]["known"] if i["id"] != "contact_name"]
+    _, facts, proposal = _one(monkeypatch, "Sou a Ana. Quero avançar.", changes=[good, bad], facts=[MOTO_GOAL | {
+        "quote": "Quero avançar."}], data=data)
+    assert [c.id for c in proposal.changes] == ["contact_name"] and proposal.kind == "discovery"
+    assert [f["kind"] for f in facts] == ["goal"]
+
+
+def test_v1_an_invalid_fact_leaves_alone_and_the_valid_ones_stay(monkeypatch):
+    _, facts, proposal = _one(monkeypatch, "Quero avançar. Quero trabalhar em clínica.", changes=[INTENT_CHANGE],
+                              facts=[GOAL_QUOTE, {"kind": "goal", "value": "x"}, "texto", {"kind": ["goal"], "value": "x",
+                                     "source": "customer", "quote": "x"}])
+    assert [f["value"] for f in facts] == ["trabalhar em clínica"] and [c.id for c in proposal.changes] == ["intent"]
+
+
+def test_v1_the_same_id_twice_counts_once_if_identical_and_drops_every_item_if_not(monkeypatch):
+    _, _, same = _one(monkeypatch, "Quero avançar.", changes=[INTENT_CHANGE, dict(INTENT_CHANGE)])
+    _, _, different = _one(monkeypatch, "Quero avançar.", changes=[INTENT_CHANGE, dict(INTENT_CHANGE, value="research")])
+    assert [c.id for c in same.changes] == ["intent"] and different.changes == []
+
+
+@pytest.mark.parametrize("changes", [
+    [{"id": "beneficiary", "op": "set", "value": "talvez", "quote": "é para mim"}],  # valor inválido
+    [{"id": "beneficiary", "op": "set", "value": "self", "quote": "é para mim"},
+     {"id": "beneficiary", "op": "set", "value": "other", "quote": "é para mim"}],  # duplicado, valores diferentes
+    [{"id": "beneficiary", "op": "set", "value": "self"}],  # sem evidência
+])
+def test_v1_an_invalid_beneficiary_still_refuses_the_whole_utterance(monkeypatch, changes):
+    _, facts, proposal = _one(monkeypatch, "Oi, é para mim. Quero trabalhar em clínica.", changes=changes,
+                              facts=[GOAL_QUOTE], data=_opening("Oi, é para mim. Quero trabalhar em clínica."))
+    assert facts == [] and proposal is None
+
+
+@pytest.mark.parametrize("name,payload_", [
+    ("kind inválido", {"kind": "qualquer"}), ("age_rule não booleano", {"age_rule": "false"}),
+    ("facts não lista", {"facts": "x"}), ("changes não lista", {"changes": {}}),
+    ("fatos demais", {"facts": [GOAL_QUOTE] * 11}),
+    ("changes demais", {"changes": [dict(INTENT_CHANGE, id=i) for i in range(10)]}),
+    ("clear demais", {"clear": ["goal"] * 5}),
+])
+def test_v1_unreadable_or_over_limit_shapes_still_refuse_the_whole_utterance(monkeypatch, name, payload_):
+    from commercial_reasoner.service import llm
+    base_ = {"facts": [], "changes": [], "clear": [], "kind": "discovery", "age_rule": False}
+    _scripted(monkeypatch, [json.dumps({**base_, **payload_})])
+    req = ReasonRequest.model_validate(known_self("Quero avançar."))
+    assert llm.llm_extract(req) == [] and req._qualification_proposal is None
+
+
+@pytest.mark.parametrize("op,extra", [("decline", {}), ("reopen", {}), ("clear", {})])
+def test_v1_an_invalid_decline_reopen_or_clear_leaves_alone_and_the_turn_does_not_insist(monkeypatch, op, extra):
+    bad = {"id": "goal", "op": op, "quote": "Quero avançar.", "value": "x"}  # value só vale em set
+    _, facts, proposal = _one(monkeypatch, "Quero avançar. Quero trabalhar em clínica.", changes=[INTENT_CHANGE, bad],
+                              facts=[GOAL_QUOTE], kind="discovery")
+    assert [c.id for c in proposal.changes] == ["intent"] and [f["kind"] for f in facts] == ["goal"]
+    assert proposal.kind == "inconclusive"
+
+
+def test_v1_an_invalid_plain_set_does_not_make_the_turn_inconclusive(monkeypatch):
+    _, _, proposal = _one(monkeypatch, "Quero avançar.", changes=[INTENT_CHANGE, {"id": "intent2", "op": "set"}])
+    assert proposal.kind == "discovery"
+
+
+def test_v1_a_dropped_student_age_takes_the_derived_age_eligibility_with_it(monkeypatch):
+    changes = [{"id": "student_age", "op": "set", "value": "catorze", "quote": "Ela tem 14 anos."},
+               {"id": "age_eligible", "op": "set", "value": True, "quote": "Ela tem 14 anos."}]
+    _, facts, proposal = _one(monkeypatch, "Ela tem 14 anos. Quero trabalhar em clínica.", changes=changes,
+                              facts=[GOAL_QUOTE], age_rule=True)
+    assert proposal.changes == [] and [f["kind"] for f in facts] == ["goal"]
+
+
+# Travas de supported_changes e do estado (reasoning), item a item
+def test_v1_a_misattributed_student_name_leaves_alone_and_beneficiary_and_goal_stay():
+    # Real model: student_name "Ana" quoting "Sou a mãe da Ana" took beneficiary and goal down with it.
+    name = {"id": "student_name", "op": "set", "value": "Ana", "quote": "Sou a mãe da Ana"}
+    benef = dict(BENEFICIARY, quote="Sou a mãe da Ana")
+    out = call(payload(MOTORCYCLES), changes=[benef, name], facts=[MOTO_GOAL], kind="discovery")
+    assert [c["id"] for c in out["qualification_update"]["changes"]] == ["beneficiary"]
+    assert [f["kind"] for f in out["state_update"]["set"]] == ["goal"]
+
+
+@pytest.mark.parametrize("bad", [
+    {"id": "intent", "op": "set", "value": "advance", "quote": "texto que não está na fala"},
+    {"id": "intent", "op": "set", "value": "advance", "quote": "Sim"},
+    {"id": "intent", "op": "set", "value": "advance", "quote": "Quanto custa o curso?"},
+])
+def test_v1_invalid_evidence_in_one_change_leaves_only_that_change_out(bad):
+    out = call(known_self("Quanto custa o curso? Quero trabalhar em clínica."), changes=[bad], facts=[GOAL_QUOTE],
+               kind="discovery")
+    assert out["qualification_update"]["changes"] == []
+    assert [f["kind"] for f in out["state_update"]["set"]] == ["goal"]
+
+
+def test_v1_a_decline_without_a_gap_leaves_alone_holds_and_keeps_the_fact():
+    decline = {"id": "goal", "op": "decline", "quote": "Prefiro não dizer."}
+    out = call(known_self("Prefiro não dizer. Só posso estudar sábado de manhã.", [GOAL]), changes=[decline],
+               facts=[SATURDAY_FACT], kind="discovery")
+    assert out["qualification_update"]["changes"] == [] and out["qualification_update"]["action"] == "hold"
+    assert [f["kind"] for f in out["state_update"]["set"]] == ["schedule_preference"]
+
+
+def test_v1_a_class_choice_clear_without_retraction_leaves_alone_and_holds_but_the_fact_stays():
+    out = run(known_self("Só posso estudar sábado de manhã.", [NIGHT, CHOICE]), kind="recommendation",
+               facts=[SATURDAY_FACT | {"quote": "Só posso estudar sábado de manhã."}], clear=["class_choice"])
+    assert out["state_update"]["clear"] == [] and out["qualification_update"]["action"] == "hold"
+    assert [f["kind"] for f in out["state_update"]["set"]] == ["schedule_preference"]
+
+
+def test_v1_a_clear_of_something_never_recorded_leaves_alone_and_holds():
+    out = run(known_self("Só posso estudar sábado de manhã."), kind="recommendation", clear=["goal"],
+               facts=[SATURDAY_FACT])
+    assert out["state_update"]["clear"] == [] and out["qualification_update"]["action"] == "hold"
+    assert [f["kind"] for f in out["state_update"]["set"]] == ["schedule_preference"]
+
+
+def test_v1_a_redundant_clear_next_to_the_new_value_is_dropped_without_holding_the_turn():
+    out = run(known_self("Só posso estudar sábado de manhã.", [NIGHT]), kind="discovery", clear=["schedule_preference"],
+               facts=[SATURDAY_FACT])
+    assert out["state_update"]["clear"] == []
+    assert [f["value"] for f in out["state_update"]["set"]] == ["sábado de manhã"]
+    assert out["qualification_update"]["action"] != "hold"

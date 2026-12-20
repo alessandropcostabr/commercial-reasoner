@@ -648,7 +648,9 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
             )
             return finish(_CLARIFY_TEXT, plan)
         try:
-            changes, conflicts = supported_changes(q, proposal, req.message, original_facts)
+            changes, conflicts, rejected = supported_changes(q, proposal, req.message, original_facts)
+            # An invalid decline, reopen or clear leaves alone, but the turn must not insist on that field.
+            insist = any(c.op in {"decline", "reopen", "clear"} for c in rejected)
             beneficiary = proposed_beneficiary
             applicable = {f.id for f in q.fields if f.applies(beneficiary) is True}
             verified = [
@@ -659,20 +661,25 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
                 and not misattributed(f.kind, f.evidence.quote, beneficiary)
                 and (f.kind not in STATE_FIELDS or f.kind in applicable)
             ]
-            clear = list(proposal.clear)
             # Annex C: only an explicit retraction in the current message removes a choice.
             retracted = retracts_choice(req.message)
-            if "class_choice" in clear and not retracted:
-                raise ValueError("choice clear requires an explicit retraction")
+            clear = []
+            for kind in proposal.clear:
+                if kind in {f.kind for f in verified}:
+                    continue  # redundant: saving the new value already replaces the old one
+                if ((kind == "class_choice" and not retracted) or kind not in {f.kind for f in original_facts}
+                        or (kind in STATE_FIELDS and kind not in applicable)):
+                    insist = True  # an invalid clear leaves alone, the rest of the turn stays
+                    continue
+                clear.append(kind)
             if (retracted and "class_choice" not in clear
                     and any(f.kind == "class_choice" for f in original_facts)
                     and not any(f.kind == "class_choice" for f in verified)):
                 clear.append("class_choice")
-            if (any(kind not in {f.kind for f in original_facts} for kind in clear)
-                    or any(kind in STATE_FIELDS and kind not in applicable for kind in clear)
-                    or set(clear).intersection(f.kind for f in verified)
-                    or {c.id for c in changes}.intersection(f.kind for f in verified)):
-                raise ValueError("conflicting or inapplicable state operation")
+            clashes = {c.id for c in changes}.intersection(f.kind for f in verified)
+            if clashes:  # same id in both slots: nothing of it enters
+                changes = [c for c in changes if c.id not in clashes]
+                verified = [f for f in verified if f.kind not in clashes]
             remaining = [
                 f for f in req._state_facts if f.kind not in clear
                 and (f.kind not in STATE_FIELDS or f.kind in applicable)
@@ -693,7 +700,7 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
             req._state_facts = [f for f in original_facts if f.source == "customer"]
             p = project(q, req._state_facts)
             return finish(_QUALIFIED_HOLD, decide(q, p, blocked=True))
-        blocked = proposal.kind in {"blocked", "inconclusive"} or bool(conflicts) or any(
+        blocked = proposal.kind in {"blocked", "inconclusive"} or bool(conflicts) or insist or any(
             f.kind == "objection" for f in changed
         )
 
