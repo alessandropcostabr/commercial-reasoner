@@ -21,6 +21,18 @@ jobs:
         with:
           version: '0.13.15'
           enable-cache: false
+      - name: Report Sonar activation predicates
+        env:
+          SONAR_CONFIGURED: ${{ vars.SONAR_ORGANIZATION != '' }}
+          UPSTREAM_REPOSITORY: ${{ !github.event.repository.fork }}
+          TRUSTED_ACTOR: ${{ github.actor != 'dependabot[bot]' }}
+          SAME_REPO_PR: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+          DEFAULT_PR_BASE: ${{ github.event.pull_request.base.ref == github.event.repository.default_branch }}
+          DEFAULT_BRANCH: ${{ github.ref_name == github.event.repository.default_branch }}
+          TRUSTED_PR_AUTHOR: ${{ github.event.pull_request.user.login != 'dependabot[bot]' }}
+        run: |
+          printf 'configured=%s upstream=%s actor=%s same_repo_pr=%s default_pr_base=%s default_branch=%s pr_author=%s\n' \
+            "$SONAR_CONFIGURED" "$UPSTREAM_REPOSITORY" "$TRUSTED_ACTOR" "$SAME_REPO_PR" "$DEFAULT_PR_BASE" "$DEFAULT_BRANCH" "$TRUSTED_PR_AUTHOR"
       - name: Install locked test dependencies (wheels only)
         run: uv sync --frozen --extra service --no-build --no-install-project
       - name: Run tests with coverage
