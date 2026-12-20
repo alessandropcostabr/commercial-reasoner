@@ -36,6 +36,7 @@ from .contract import (
 from .product_qualification import (
     AFFIRMATIVE, AGE_FIELDS, HEDGED, STATE_FIELDS, QualificationUpdate, bare_reply, decide,
     misattributed, project, qualification_question, supported_changes,
+    verified_conflict_notice,
 )
 from .qualification import (
     asks_goal_question,
@@ -595,11 +596,14 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
     req = req.model_copy(update={"rapport": None})
     req._state_facts = [f for f in original_facts if f.source == "customer"]
     p = project(q, req._state_facts)
-    changes, changed, clear = [], [], []
+    changes, changed, clear, conflicts = [], [], [], []
     enrollment = requests_enrollment(req.message)
 
     def finish(text, plan, outcome=Outcome.CONTINUE, gen=None, topic=None):
         gen = gen or {}
+        if conflicts and plan.action == "hold" and outcome == Outcome.CONTINUE:
+            # A verified record is never edited by the conversation: say so, without asking.
+            text = " ".join(filter(None, (text, verified_conflict_notice(conflicts[0]))))
         update = plan.model_dump(exclude_unset=True)
         update["changes"] = [change.model_dump(exclude_unset=True) for change in changes]
         state = _state_fields(req, changed, clear, outcome, gen, topic)
@@ -642,7 +646,7 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
             )
             return finish("Só para esclarecer: o curso é para você ou para outra pessoa?", plan)
         try:
-            changes = supported_changes(q, proposal, req.message, original_facts)
+            changes, conflicts = supported_changes(q, proposal, req.message, original_facts)
             beneficiary = proposed_beneficiary
             applicable = {f.id for f in q.fields if f.applies(beneficiary) is True}
             verified = [
@@ -683,11 +687,11 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
             }
             p = project(q, req._state_facts, changes, changed_kinds=changed_kinds)
         except (ValueError, ValidationError):
-            changes, changed, clear = [], [], []
+            changes, changed, clear, conflicts = [], [], [], []
             req._state_facts = [f for f in original_facts if f.source == "customer"]
             p = project(q, req._state_facts)
             return finish(_QUALIFIED_HOLD, decide(q, p, blocked=True))
-        blocked = proposal.kind in {"blocked", "inconclusive"} or any(
+        blocked = proposal.kind in {"blocked", "inconclusive"} or bool(conflicts) or any(
             f.kind == "objection" for f in changed
         )
 
