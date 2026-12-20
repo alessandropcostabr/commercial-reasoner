@@ -2,6 +2,14 @@
 
 ## Em revisão
 
+- Conflito com o cadastro verificado (v1): uma mudança que contradiz ou apaga um dado `verified`
+  (ex.: outro nome de tratamento) deixa de derrubar a proposta inteira. Só essa mudança cai; as
+  demais mudanças e os fatos independentes do mesmo turno (ex.: objetivo) são mantidos, a ação é
+  `hold` (sem convite nem nova sondagem, mesmo com a ficha completa) e a resposta ganha um aviso
+  declarativo de catálogo ("O nome que você informou é diferente do que consta no cadastro, e por
+  aqui não consigo alterá-lo."), sem pergunta, sem prometer alteração e sem repetir os valores.
+  O aviso acompanha a resposta às dúvidas do turno, não a substitui. Evidência inválida em
+  qualquer outra mudança continua rejeitando a proposta inteira.
 - A guarda de frase de checagem ("Preciso confirmar se a turma de quarta à noite...") só deixa
   passar a turma cujo dia, período, relógio e código (quando citado) vêm da mesma opção de uma
   fonte da oferta (playbook, `knowledge`, rótulos dos fatos canônicos). Antes juntava as
