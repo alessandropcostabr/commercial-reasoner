@@ -36,6 +36,7 @@ from .contract import (
 from .product_qualification import (
     AFFIRMATIVE, AGE_FIELDS, HEDGED, STATE_FIELDS, QualificationUpdate, bare_reply, decide,
     misattributed, project, qualification_question, supported_changes,
+    _same_value, corrects_current, refusal_holds,
     verified_conflict_notice,
 )
 from .qualification import (
@@ -583,6 +584,7 @@ def _state_fields(req, changed, cleared, outcome, gen, pending_topic) -> dict:
 
 
 _CLARIFY_TEXT = "Só para esclarecer: o curso é para você ou para outra pessoa?"
+_PAUSE_TEXT = "Entendi. Se surgir alguma dúvida, é só perguntar."
 _QUALIFIED_HOLD = "Não tenho informação segura para responder a esse ponto agora."
 
 
@@ -647,7 +649,10 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
             )
             return finish(_CLARIFY_TEXT, plan)
         try:
-            changes, conflicts = supported_changes(q, proposal, req.message, original_facts)
+            changes, conflicts, rejected = supported_changes(q, proposal, req.message, original_facts)
+            # A refused item leaves alone, but the turn must not invite on an outdated value or insist
+            # on a field the person may have refused.
+            insist = any(refusal_holds(q, original_facts, c.id, c.value, c.op) for c in rejected)
             beneficiary = proposed_beneficiary
             applicable = {f.id for f in q.fields if f.applies(beneficiary) is True}
             verified = [
@@ -658,20 +663,30 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
                 and not misattributed(f.kind, f.evidence.quote, beneficiary)
                 and (f.kind not in STATE_FIELDS or f.kind in applicable)
             ]
-            clear = list(proposal.clear)
             # Annex C: only an explicit retraction in the current message removes a choice.
             retracted = retracts_choice(req.message)
-            if "class_choice" in clear and not retracted:
-                raise ValueError("choice clear requires an explicit retraction")
+            insist = insist or any(
+                corrects_current(q, original_facts, f["kind"], f.get("value")) for f in proposed
+                if isinstance(f, dict) and isinstance(f.get("kind"), str)
+                and not any(v.kind == f["kind"] and _same_value(v.value, f.get("value")) for v in verified))
+            clear = []
+            for kind in proposal.clear:
+                if kind in {f.kind for f in verified}:
+                    continue  # redundant: saving the new value already replaces the old one
+                if ((kind == "class_choice" and not retracted) or kind not in {f.kind for f in original_facts}
+                        or (kind in STATE_FIELDS and kind not in applicable)):
+                    insist = True  # an invalid clear leaves alone, the rest of the turn stays
+                    continue
+                clear.append(kind)
             if (retracted and "class_choice" not in clear
                     and any(f.kind == "class_choice" for f in original_facts)
                     and not any(f.kind == "class_choice" for f in verified)):
                 clear.append("class_choice")
-            if (any(kind not in {f.kind for f in original_facts} for kind in clear)
-                    or any(kind in STATE_FIELDS and kind not in applicable for kind in clear)
-                    or set(clear).intersection(f.kind for f in verified)
-                    or {c.id for c in changes}.intersection(f.kind for f in verified)):
-                raise ValueError("conflicting or inapplicable state operation")
+            clashes = {c.id for c in changes}.intersection(f.kind for f in verified)
+            if clashes:  # same id in both slots: nothing of it enters, and the turn does not go on as if it did
+                insist = True
+                changes = [c for c in changes if c.id not in clashes]
+                verified = [f for f in verified if f.kind not in clashes]
             remaining = [
                 f for f in req._state_facts if f.kind not in clear
                 and (f.kind not in STATE_FIELDS or f.kind in applicable)
@@ -692,7 +707,7 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
             req._state_facts = [f for f in original_facts if f.source == "customer"]
             p = project(q, req._state_facts)
             return finish(_QUALIFIED_HOLD, decide(q, p, blocked=True))
-        blocked = proposal.kind in {"blocked", "inconclusive"} or bool(conflicts) or any(
+        blocked = proposal.kind in {"blocked", "inconclusive"} or bool(conflicts) or insist or any(
             f.kind == "objection" for f in changed
         )
 
@@ -701,10 +716,10 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
     if reply in AFFIRMATIVE | HEDGED:
         # No affirmative signal may complete a field or authorize a sale. A hedge
         # authorizes nothing; an affirmation only answers the adjacent invitation.
-        # The clarification leaves no focus, and a yes/no does not answer "you or someone else".
+        # The clarification and the pause text leave no focus; a yes/no answers neither of them.
         blocked = (blocked or reply in HEDGED or p.focus is not None
                    or not req.history or req.history[-1].role != "bot"
-                   or bare_reply(req.history[-1].text) == bare_reply(_CLARIFY_TEXT))
+                   or bare_reply(req.history[-1].text) in {bare_reply(_CLARIFY_TEXT), bare_reply(_PAUSE_TEXT)})
         kind = "factual"
     priority = ("schedule_preference" if kind == "recommendation" else
                 next((f.id for f in q.fields if f.id in AGE_FIELDS), None)
@@ -730,12 +745,21 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
         _COURSE_DURATION.fullmatch(_flat(req.message).rstrip("?.! ")))
     missing_duration = duration_question and not _possible_duration(req)
     vetoes = 0
+    # A real pending or source conflict, or a drafted text the reviewer vetoed, in any attempt:
+    # no catalog-only fallback (a rejected draft stays a hold).
+    spoiled = False
     for attempt in range(2):
         req._attempt = attempt + 1
         req._qualification_plan = plan
         gen = generate(req) if verify is not None else GeneratedTurn(response_text="")
         outcome = gen.get("outcome", Outcome.CONTINUE)
         topic = gen.get("pending_topic")
+        if (topic and outcome != Outcome.ESCALATE and proposal is not None
+                and proposal.kind == "discovery" and "?" not in req.message):
+            # A general opening without a pointed question has nothing unsourced to record: a topic the
+            # customer did not ask (or the greeting itself) must not turn the planned step into a hold.
+            topic = None
+            gen = GeneratedTurn({k: v for k, v in gen.items() if k != "pending_topic"})
         draft = gen["response_text"].strip()
         req._cited_items, conflict = _knowledge_refs(req, gen)
         if conflict:
@@ -750,6 +774,7 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
             else:
                 return finish("Entendi seu pedido.", decide(q, p, outcome="escalate"),
                               Outcome.ESCALATE, gen, topic)
+        spoiled = spoiled or bool(topic or conflict)
         if topic or conflict:
             outcome = Outcome.CONTINUE
             final_plan = decide(q, p, blocked=True)
@@ -769,6 +794,7 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
             req._retry_reason = "unsupported"
             continue
         draft = _without_forward_promise(draft, _V1_PROMISE)
+        drafted = bool(draft)
         if final_plan.action == "ask":
             draft = " ".join(filter(None, (draft, qualification_question(
                 final_plan.target, p.confirmed.get("beneficiary")))))
@@ -785,6 +811,7 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
         if draft and len(draft) <= 4000 and verify is not None:
             review = verify(req, draft)
             vetoes += review is not None and not review.supported
+            spoiled = spoiled or (drafted and not (review is not None and review.supported))
             if review is not None and review.supported:
                 return finish(" ".join(filter(None, (draft, notice if topic else ""))),
                               final_plan, outcome, gen, topic)
@@ -794,4 +821,11 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
         return finish(_QUALIFIED_HOLD, decide(q, p, outcome="close"), Outcome.CLOSE)
     if vetoes == 2 and missing_duration and not req.knowledge:
         return finish(_DURATION_NOTICE, decide(q, p, blocked=True), topic=req.message.strip())
+    if plan.action == "ask" and not spoiled and verify is not None:
+        # No draft survived, but the plan is to ask: the catalog question states nothing about the offer.
+        return finish(qualification_question(plan.target, p.confirmed.get("beneficiary")), plan)
+    if (plan.action == "pause" and not spoiled and verify is not None and proposal is not None
+            and proposal.kind == "discovery" and "?" not in req.message):
+        # The customer asked nothing and no draft survived: a fixed courtesy, not "no safe information".
+        return finish(_PAUSE_TEXT, plan)
     return finish(_QUALIFIED_HOLD, decide(q, p, blocked=True))

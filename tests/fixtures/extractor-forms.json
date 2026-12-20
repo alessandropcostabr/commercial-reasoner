@@ -1,0 +1,755 @@
+[
+ {
+  "name": "form-00",
+  "context": "schedule",
+  "message": "Mudei de ideia. Só posso estudar sábado de manhã. Qual turma combina comigo?",
+  "raw": {
+   "facts": [
+    {
+     "kind": "schedule_preference",
+     "value": "sábado de manhã",
+     "source": "customer",
+     "quote": "Só posso estudar sábado de manhã."
+    }
+   ],
+   "changes": [],
+   "clear": [],
+   "kind": "recommendation",
+   "age_rule": false
+  },
+  "expected": {
+   "changes": [],
+   "state": [
+    "schedule_preference"
+   ],
+   "clear": [],
+   "action": "answer"
+  }
+ },
+ {
+  "name": "form-01",
+  "context": "full",
+  "message": "Gostei. Quero avançar.",
+  "raw": {
+   "facts": [],
+   "changes": [
+    {
+     "id": "intent",
+     "op": "set",
+     "quote": "Quero avançar.",
+     "value": "advance"
+    }
+   ],
+   "clear": [],
+   "kind": "factual",
+   "age_rule": false
+  },
+  "expected": {
+   "changes": [
+    "intent"
+   ],
+   "state": [],
+   "clear": [],
+   "action": "answer"
+  }
+ },
+ {
+  "name": "form-02",
+  "context": "mother",
+  "message": "Sou a mãe da Ana. Minha filha quer aprender a consertar motos e eu vou pagar tudo.",
+  "raw": {
+   "facts": [
+    {
+     "kind": "goal",
+     "value": "aprender a consertar motos",
+     "source": "customer",
+     "quote": "Minha filha quer aprender a consertar motos"
+    }
+   ],
+   "changes": [
+    {
+     "id": "beneficiary",
+     "op": "set",
+     "quote": "Sou a mãe da Ana",
+     "value": "other"
+    },
+    {
+     "id": "payer",
+     "op": "set",
+     "quote": "eu vou pagar tudo",
+     "value": "third_party"
+    }
+   ],
+   "clear": [],
+   "kind": "discovery",
+   "age_rule": false
+  },
+  "expected": {
+   "changes": [
+    "beneficiary"
+   ],
+   "state": [
+    "goal"
+   ],
+   "clear": [],
+   "action": "ask"
+  }
+ },
+ {
+  "name": "form-03",
+  "context": "mother",
+  "message": "Sou a mãe da Ana. Minha filha quer aprender a consertar motos e eu vou pagar tudo.",
+  "raw": {
+   "facts": [
+    {
+     "kind": "goal",
+     "value": "aprender a consertar motos",
+     "source": "customer",
+     "quote": "Minha filha quer aprender a consertar motos"
+    }
+   ],
+   "changes": [
+    {
+     "id": "beneficiary",
+     "op": "set",
+     "quote": "Sou a mãe da Ana",
+     "value": "other"
+    },
+    {
+     "id": "payer",
+     "op": "set",
+     "quote": "eu vou pagar tudo",
+     "value": "contact"
+    }
+   ],
+   "clear": [],
+   "kind": "discovery",
+   "age_rule": false
+  },
+  "expected": {
+   "changes": [
+    "beneficiary"
+   ],
+   "state": [
+    "goal"
+   ],
+   "clear": [],
+   "action": "ask"
+  }
+ },
+ {
+  "name": "form-04",
+  "context": "mother",
+  "message": "Sou a mãe da Ana. Minha filha quer aprender a consertar motos e eu vou pagar tudo.",
+  "raw": {
+   "facts": [
+    {
+     "kind": "goal",
+     "value": "aprender a consertar motos",
+     "source": "customer",
+     "quote": "Minha filha quer aprender a consertar motos"
+    }
+   ],
+   "changes": [
+    {
+     "id": "beneficiary",
+     "op": "set",
+     "quote": "Sou a mãe da Ana.",
+     "value": "other"
+    },
+    {
+     "id": "student_name",
+     "op": "set",
+     "quote": "Minha filha",
+     "value": "Ana"
+    },
+    {
+     "id": "payer",
+     "op": "set",
+     "quote": "eu vou pagar tudo.",
+     "value": "contact"
+    }
+   ],
+   "clear": [],
+   "kind": "discovery",
+   "age_rule": false
+  },
+  "expected": {
+   "changes": [
+    "beneficiary",
+    "student_name"
+   ],
+   "state": [
+    "goal"
+   ],
+   "clear": [],
+   "action": "ask"
+  }
+ },
+ {
+  "name": "form-05",
+  "context": "opening",
+  "message": "Oi, é para mim. Quero saber do curso.",
+  "raw": {
+   "facts": [],
+   "changes": [
+    {
+     "id": "beneficiary",
+     "op": "set",
+     "quote": "é para mim",
+     "value": "self"
+    }
+   ],
+   "clear": [],
+   "kind": "discovery",
+   "age_rule": false
+  },
+  "expected": {
+   "changes": [
+    "beneficiary"
+   ],
+   "state": [],
+   "clear": [],
+   "action": "ask"
+  }
+ },
+ {
+  "name": "form-06",
+  "context": "opening",
+  "message": "Sou a Ana. Quero consertar motos. Só posso estudar à noite. Estou só pesquisando.",
+  "raw": {
+   "facts": [
+    {
+     "kind": "goal",
+     "value": "consertar motos",
+     "source": "customer",
+     "quote": "Quero consertar motos."
+    },
+    {
+     "kind": "schedule_preference",
+     "value": "à noite",
+     "source": "customer",
+     "quote": "Só posso estudar à noite."
+    }
+   ],
+   "changes": [
+    {
+     "id": "contact_name",
+     "op": "set",
+     "quote": "Sou a Ana.",
+     "value": "Ana"
+    },
+    {
+     "id": "intent",
+     "op": "set",
+     "quote": "Estou só pesquisando.",
+     "value": "research"
+    }
+   ],
+   "clear": [],
+   "kind": "discovery",
+   "age_rule": false
+  },
+  "expected": {
+   "changes": [
+    "contact_name",
+    "intent"
+   ],
+   "state": [
+    "goal",
+    "schedule_preference"
+   ],
+   "clear": [],
+   "action": "pause"
+  }
+ },
+ {
+  "name": "form-07",
+  "context": "known",
+  "message": "me diz qual horario combina comigo",
+  "raw": {
+   "facts": [],
+   "changes": [],
+   "clear": [],
+   "kind": "discovery",
+   "age_rule": false
+  },
+  "expected": {
+   "changes": [],
+   "state": [],
+   "clear": [],
+   "action": "ask"
+  }
+ },
+ {
+  "name": "form-08",
+  "context": "known",
+  "message": "Obrigada, vou pensar com calma.",
+  "raw": {
+   "facts": [],
+   "changes": [],
+   "clear": [],
+   "kind": "inconclusive",
+   "age_rule": false
+  },
+  "expected": {
+   "changes": [],
+   "state": [],
+   "clear": [],
+   "action": "hold"
+  }
+ },
+ {
+  "name": "form-09",
+  "context": "known",
+  "message": "Será que aos 15 anos ela ainda entra?",
+  "raw": {
+   "facts": [],
+   "changes": [],
+   "clear": [],
+   "kind": "age_question",
+   "age_rule": true
+  },
+  "expected": {
+   "changes": [],
+   "state": [],
+   "clear": [],
+   "action": "answer"
+  }
+ },
+ {
+  "name": "form-10",
+  "context": "full",
+  "message": "Gostei. Quero avançar.",
+  "raw": {
+   "facts": [],
+   "changes": [
+    {
+     "id": "intent",
+     "op": "set",
+     "quote": "Quero avançar.",
+     "value": "advance"
+    }
+   ],
+   "clear": [],
+   "kind": "discovery",
+   "age_rule": false
+  },
+  "expected": {
+   "changes": [
+    "intent"
+   ],
+   "state": [],
+   "clear": [],
+   "action": "offer"
+  }
+ },
+ {
+  "name": "form-11",
+  "context": "opening",
+  "message": "Oi, é para mim. Quero saber do curso.",
+  "raw": {
+   "facts": [],
+   "changes": [
+    {
+     "id": "beneficiary",
+     "op": "set",
+     "quote": "é para mim",
+     "value": "self"
+    },
+    {
+     "id": "intent",
+     "op": "set",
+     "quote": "Quero saber do curso.",
+     "value": "considering"
+    }
+   ],
+   "clear": [],
+   "kind": "discovery",
+   "age_rule": false
+  },
+  "expected": {
+   "changes": [
+    "beneficiary",
+    "intent"
+   ],
+   "state": [],
+   "clear": [],
+   "action": "ask"
+  }
+ },
+ {
+  "name": "form-12",
+  "context": "opening",
+  "message": "Oi, é para mim. Quero saber do curso.",
+  "raw": {
+   "facts": [],
+   "changes": [
+    {
+     "id": "beneficiary",
+     "op": "set",
+     "quote": "é para mim",
+     "value": "self"
+    },
+    {
+     "id": "intent",
+     "op": "set",
+     "quote": "Quero saber do curso",
+     "value": "considering"
+    }
+   ],
+   "clear": [],
+   "kind": "discovery",
+   "age_rule": false
+  },
+  "expected": {
+   "changes": [
+    "beneficiary",
+    "intent"
+   ],
+   "state": [],
+   "clear": [],
+   "action": "ask"
+  }
+ },
+ {
+  "name": "form-13",
+  "context": "opening",
+  "message": "Oi, é para mim. Quero saber do curso.",
+  "raw": {
+   "facts": [],
+   "changes": [
+    {
+     "id": "beneficiary",
+     "op": "set",
+     "quote": "é para mim",
+     "value": "self"
+    },
+    {
+     "id": "intent",
+     "op": "set",
+     "quote": "Quero saber do curso.",
+     "value": "research"
+    }
+   ],
+   "clear": [],
+   "kind": "discovery",
+   "age_rule": false
+  },
+  "expected": {
+   "changes": [
+    "beneficiary",
+    "intent"
+   ],
+   "state": [],
+   "clear": [],
+   "action": "pause"
+  }
+ },
+ {
+  "name": "form-14",
+  "context": "full",
+  "message": "Quero avançar, me diz o preço.",
+  "raw": {
+   "facts": [],
+   "changes": [
+    {
+     "id": "intent",
+     "op": "set",
+     "quote": "Quero avançar",
+     "value": "advance"
+    }
+   ],
+   "clear": [],
+   "kind": "factual",
+   "age_rule": false
+  },
+  "expected": {
+   "changes": [
+    "intent"
+   ],
+   "state": [],
+   "clear": [],
+   "action": "answer"
+  }
+ },
+ {
+  "name": "form-15",
+  "context": "opening",
+  "message": "É para mim. Estou só pesquisando.",
+  "raw": {
+   "facts": [],
+   "changes": [
+    {
+     "id": "beneficiary",
+     "op": "set",
+     "quote": "É para mim.",
+     "value": "self"
+    },
+    {
+     "id": "intent",
+     "op": "set",
+     "quote": "Estou só pesquisando.",
+     "value": "research"
+    }
+   ],
+   "clear": [],
+   "kind": "discovery",
+   "age_rule": false
+  },
+  "expected": {
+   "changes": [
+    "beneficiary",
+    "intent"
+   ],
+   "state": [],
+   "clear": [],
+   "action": "pause"
+  }
+ },
+ {
+  "name": "form-16",
+  "context": "schedule",
+  "message": "Mudei de ideia. Só posso estudar sábado de manhã. Qual turma combina comigo?",
+  "raw": {
+   "facts": [
+    {
+     "kind": "schedule_preference",
+     "value": "sábado de manhã",
+     "source": "customer",
+     "quote": "Só posso estudar sábado de manhã."
+    }
+   ],
+   "changes": [],
+   "clear": [
+    {
+     "kind": "schedule_preference",
+     "quote": "Mudei de ideia."
+    }
+   ],
+   "kind": "recommendation",
+   "age_rule": false
+  },
+  "expected": {
+   "changes": [],
+   "state": [
+    "schedule_preference"
+   ],
+   "clear": [],
+   "action": "answer"
+  }
+ },
+ {
+  "name": "form-17",
+  "context": "schedule",
+  "message": "Mudei de ideia. Só posso estudar sábado de manhã. Qual turma combina comigo?",
+  "raw": {
+   "facts": [
+    {
+     "kind": "schedule_preference",
+     "value": "sábado de manhã",
+     "source": "customer",
+     "quote": "Só posso estudar sábado de manhã."
+    }
+   ],
+   "changes": [
+    {
+     "id": "schedule_preference",
+     "op": "set",
+     "quote": "Mudei de ideia. Só posso estudar sábado de manhã.",
+     "value": "sábado de manhã"
+    }
+   ],
+   "clear": [],
+   "kind": "recommendation",
+   "age_rule": false
+  },
+  "expected": {
+   "changes": [],
+   "state": [
+    "schedule_preference"
+   ],
+   "clear": [],
+   "action": "answer"
+  }
+ },
+ {
+  "name": "form-18",
+  "context": "schedule",
+  "message": "Mudei de ideia. Só posso estudar sábado de manhã. Qual turma combina comigo?",
+  "raw": {
+   "facts": [
+    {
+     "kind": "schedule_preference",
+     "value": "sábado de manhã",
+     "source": "customer",
+     "quote": "Só posso estudar sábado de manhã."
+    }
+   ],
+   "changes": [
+    {
+     "id": "schedule_preference",
+     "op": "set",
+     "quote": "Só posso estudar sábado de manhã.",
+     "value": "sábado de manhã"
+    }
+   ],
+   "clear": [],
+   "kind": "recommendation",
+   "age_rule": false
+  },
+  "expected": {
+   "changes": [],
+   "state": [
+    "schedule_preference"
+   ],
+   "clear": [],
+   "action": "answer"
+  }
+ },
+ {
+  "name": "form-19",
+  "context": "mother",
+  "message": "Sou a mãe da Ana. Minha filha quer aprender a consertar motos e eu vou pagar tudo.",
+  "raw": {
+   "facts": [
+    {
+     "kind": "goal",
+     "value": "aprender a consertar motos",
+     "source": "customer",
+     "quote": "Minha filha quer aprender a consertar motos"
+    }
+   ],
+   "changes": [
+    {
+     "id": "beneficiary",
+     "op": "set",
+     "quote": "Sou a mãe da Ana.",
+     "value": "other"
+    },
+    {
+     "id": "student_name",
+     "op": "set",
+     "quote": "Sou a mãe da Ana.",
+     "value": "Ana"
+    },
+    {
+     "id": "payer",
+     "op": "set",
+     "quote": "eu vou pagar tudo.",
+     "value": "contact"
+    }
+   ],
+   "clear": [],
+   "kind": "discovery",
+   "age_rule": false
+  },
+  "expected": {
+   "changes": [
+    "beneficiary"
+   ],
+   "state": [
+    "goal"
+   ],
+   "clear": [],
+   "action": "ask"
+  }
+ },
+ {
+  "name": "form-20",
+  "context": "mother",
+  "message": "Sou a mãe da Ana. Minha filha quer aprender a consertar motos e eu vou pagar tudo.",
+  "raw": {
+   "facts": [
+    {
+     "kind": "goal",
+     "value": "aprender a consertar motos",
+     "source": "customer",
+     "quote": "Minha filha quer aprender a consertar motos"
+    }
+   ],
+   "changes": [
+    {
+     "id": "beneficiary",
+     "op": "set",
+     "quote": "Sou a mãe da Ana",
+     "value": "other"
+    },
+    {
+     "id": "student_name",
+     "op": "set",
+     "quote": "Sou a mãe da Ana",
+     "value": "Ana"
+    },
+    {
+     "id": "payer",
+     "op": "set",
+     "quote": "eu vou pagar tudo",
+     "value": "contact"
+    }
+   ],
+   "clear": [],
+   "kind": "discovery",
+   "age_rule": false
+  },
+  "expected": {
+   "changes": [
+    "beneficiary"
+   ],
+   "state": [
+    "goal"
+   ],
+   "clear": [],
+   "action": "ask"
+  }
+ },
+ {
+  "name": "form-21",
+  "context": "age_eligible",
+  "message": "É para minha filha Ana. Ela tem 17 anos e quer consertar motos.",
+  "raw": {
+   "facts": [
+    {
+     "kind": "goal",
+     "value": "consertar motos",
+     "source": "customer",
+     "quote": "quer consertar motos"
+    }
+   ],
+   "changes": [
+    {
+     "id": "beneficiary",
+     "op": "set",
+     "value": "other",
+     "quote": "É para minha filha Ana"
+    },
+    {
+     "id": "student_name",
+     "op": "set",
+     "value": "Ana",
+     "quote": "É para minha filha Ana"
+    },
+    {
+     "id": "student_age",
+     "op": "set",
+     "value": 17,
+     "quote": "Ela tem 17 anos"
+    }
+   ],
+   "clear": [],
+   "kind": "discovery",
+   "age_rule": true
+  },
+  "expected": {
+   "changes": [
+    "beneficiary",
+    "student_name"
+   ],
+   "state": [
+    "goal"
+   ],
+   "clear": [],
+   "action": "ask"
+  }
+ }
+]
