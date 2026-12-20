@@ -162,6 +162,26 @@ def test_telemetria_com_usage_ausente_e_none_nao_zero(monkeypatch, caplog, usage
     assert "request_id=None" in line
 
 
+def test_telemetria_registra_escrita_de_cache_so_quando_o_provedor_informa(monkeypatch, caplog):
+    usage = {"prompt_tokens": 120, "prompt_tokens_details": {"cached_tokens": 64, "cache_write_tokens": 40}}
+    _install(monkeypatch, _OPENAI, "gpt-6-luna", lambda url, n: _ok(url, usage=usage))
+    with caplog.at_level(logging.INFO, logger=_LOGGER):
+        asyncio_run(_req(), temperature=0, max_tokens=10)
+    (line,) = [r.getMessage() for r in caplog.records if r.getMessage().startswith("llm_call")]
+    assert "cached_tokens=64" in line and "cache_write_tokens=40" in line
+
+
+@pytest.mark.parametrize("details", [{"cached_tokens": 64}, {"cache_write_tokens": "x"},
+                                     {"cache_write_tokens": None}, {"cache_write_tokens": True}, None])
+def test_telemetria_sem_escrita_de_cache_informada_fica_none_nao_zero(monkeypatch, caplog, details):
+    usage = {"prompt_tokens": 120, "prompt_tokens_details": details}
+    _install(monkeypatch, _OPENAI, "gpt-6-luna", lambda url, n: _ok(url, usage=usage))
+    with caplog.at_level(logging.INFO, logger=_LOGGER):
+        asyncio_run(_req(), temperature=0, max_tokens=10)
+    (line,) = [r.getMessage() for r in caplog.records if r.getMessage().startswith("llm_call")]
+    assert "cache_write_tokens=None" in line and "cache_write_tokens=0" not in line
+
+
 def test_telemetria_com_2xx_malformado_nao_quebra(monkeypatch, caplog):
     _install(monkeypatch, _OPENAI, "gpt-6-luna", lambda url, n: httpx.Response(
         200, content=b"nao e json", request=httpx.Request("POST", url)))
