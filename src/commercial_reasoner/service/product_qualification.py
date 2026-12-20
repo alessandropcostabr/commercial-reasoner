@@ -436,17 +436,25 @@ def supported_changes(
     return changes, sorted(conflicts, key=order.index)
 
 
-VERIFIED_CONFLICT_LABEL = {
-    "contact_name": "o nome", "student_name": "o nome da pessoa que vai estudar",
-    "age_eligible": "o requisito de idade", "student_age": "a idade",
-    "payer": "quem fica responsável pelo pagamento",
+VERIFIED_CONFLICT_NOTICE = {
+    "contact_name": "O nome que você informou é diferente do que consta no cadastro, "
+                    "e por aqui não consigo alterá-lo.",
+    "student_name": "O nome informado para quem vai estudar é diferente do que consta no cadastro, "
+                    "e por aqui não consigo alterá-lo.",
+    "age_eligible": "A informação sobre o requisito de idade é diferente da que consta no cadastro, "
+                    "e por aqui não consigo alterá-la.",
+    "student_age": "A idade que você informou é diferente da que consta no cadastro, "
+                   "e por aqui não consigo alterá-la.",
+    "payer": "A informação sobre quem fica responsável pelo pagamento é diferente da que consta "
+             "no cadastro, e por aqui não consigo alterá-la.",
 }
 
 
-def verified_conflict_question(field: str) -> str:
-    """Catalog text: names the field, never repeats either value."""
-    label = VERIFIED_CONFLICT_LABEL.get(field, "esse dado")
-    return f"Notei que {label} que você informou é diferente do que consta no cadastro, que continua valendo. Qual está correto?"
+def verified_conflict_notice(field: str) -> str:
+    """Catalog statement, no question and no promise: the conversation never edits the record.
+    A question would make the customer repeat the value and loop on every turn."""
+    return VERIFIED_CONFLICT_NOTICE.get(
+        field, "Esse dado é diferente do que consta no cadastro, e por aqui não consigo alterá-lo.")
 
 
 def qualification_question(target: str, beneficiary: str | None) -> str:

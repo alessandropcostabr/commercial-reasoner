@@ -36,7 +36,7 @@ from .contract import (
 from .product_qualification import (
     AFFIRMATIVE, AGE_FIELDS, HEDGED, STATE_FIELDS, QualificationUpdate, bare_reply, decide,
     misattributed, project, qualification_question, supported_changes,
-    verified_conflict_question,
+    verified_conflict_notice,
 )
 from .qualification import (
     asks_goal_question,
@@ -602,8 +602,8 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
     def finish(text, plan, outcome=Outcome.CONTINUE, gen=None, topic=None):
         gen = gen or {}
         if conflicts and plan.action == "hold" and outcome == Outcome.CONTINUE:
-            # A verified record is never edited by the conversation: ask about that field.
-            text = " ".join(filter(None, (text, verified_conflict_question(conflicts[0]))))
+            # A verified record is never edited by the conversation: say so, without asking.
+            text = " ".join(filter(None, (text, verified_conflict_notice(conflicts[0]))))
         update = plan.model_dump(exclude_unset=True)
         update["changes"] = [change.model_dump(exclude_unset=True) for change in changes]
         state = _state_fields(req, changed, clear, outcome, gen, topic)

@@ -1278,25 +1278,26 @@ def test_v1_spontaneous_answer_after_decline_is_accepted_j4():
     assert out["qualification_update"]["changes"] == [change]
 
 
-# --- L1: conflito com cadastro verificado pede esclarecimento e só a mudança conflitante cai ---
+# --- L1: conflito com cadastro verificado vira aviso declarativo e só a mudança conflitante cai ---
 
 NAME_CONFLICT = {"id": "contact_name", "op": "set", "value": "Ana", "quote": "Meu nome é Ana"}
 GOAL_QUOTE = {"kind": "goal", "value": "trabalhar em clínica", "source": "customer",
               "quote": "Quero trabalhar em clínica."}
 
 
-def _clarifies(out, label):
+def _notice(out, subject):
+    """Declarative notice: hold, no question, no promise, neither value repeated."""
     assert out["qualification_update"]["action"] == "hold" and out["qualification_update"]["target"] is None
-    assert label in out["response_text"] and "cadastro" in out["response_text"]
-    assert out["response_text"].count("?") == 1
-    assert "Ana" not in out["response_text"] and "Lia" not in out["response_text"]  # nunca interpola valor
+    assert subject in out["response_text"] and "consta no cadastro" in out["response_text"]
+    assert "não consigo alterá" in out["response_text"] and "?" not in out["response_text"]
+    assert "Ana" not in out["response_text"] and "Lia" not in out["response_text"]
 
 
-def test_v1_verified_conflict_alone_asks_to_clarify_that_field_and_changes_nothing():
+def test_v1_verified_conflict_alone_gets_a_notice_and_changes_nothing():
     out = call(known_self("Meu nome é Ana."), changes=[NAME_CONFLICT], kind="discovery")
     assert out["qualification_update"]["changes"] == []
     assert out["state_update"] == {"set": [], "clear": []}
-    _clarifies(out, "nome")
+    _notice(out, "nome")
 
 
 def test_v1_verified_conflict_keeps_the_independent_facts_of_the_same_turn():
@@ -1305,16 +1306,16 @@ def test_v1_verified_conflict_keeps_the_independent_facts_of_the_same_turn():
                changes=[NAME_CONFLICT, other], facts=[GOAL_QUOTE], kind="discovery")
     assert out["qualification_update"]["changes"] == [other]
     assert [f["kind"] for f in out["state_update"]["set"]] == ["goal"]
-    _clarifies(out, "nome")
+    _notice(out, "nome")
 
 
-def test_v1_verified_clear_is_dropped_and_asks_to_clarify_keeping_the_goal():
+def test_v1_verified_clear_is_dropped_with_a_notice_keeping_the_goal():
     clear = {"id": "contact_name", "op": "clear", "quote": "Esqueça meu nome"}
     out = call(known_self("Esqueça meu nome. Quero trabalhar em clínica."),
                changes=[clear], facts=[GOAL_QUOTE], kind="discovery")
     assert out["qualification_update"]["changes"] == []
     assert [f["kind"] for f in out["state_update"]["set"]] == ["goal"]
-    _clarifies(out, "nome")
+    _notice(out, "nome")
 
 
 def _closer_profile(message):
@@ -1329,7 +1330,7 @@ def _closer_profile(message):
     return data
 
 
-def test_v1_verified_age_conflict_blocks_the_dependent_offer_and_asks_about_the_age():
+def test_v1_verified_age_conflict_blocks_the_dependent_offer_with_a_notice():
     control = run(_closer_profile("Entendi, obrigada pelas informações."), kind="discovery")
     assert control["qualification_update"]["action"] == "offer"
     message = "Na verdade ela tem 15 anos."
@@ -1337,7 +1338,7 @@ def test_v1_verified_age_conflict_blocks_the_dependent_offer_and_asks_about_the_
         {"id": "student_age", "op": "set", "value": 15, "quote": message}])
     assert out["qualification_update"]["changes"] == []
     assert "próximo passo" not in out["response_text"]
-    _clarifies(out, "idade")
+    _notice(out, "idade")
 
 
 def test_v1_verified_conflict_with_other_invalid_evidence_still_rejects_everything():
@@ -1352,3 +1353,27 @@ def test_v1_same_value_as_the_verified_record_is_not_a_conflict():
     out = call(known_self("Meu nome é Lia."), changes=[same], kind="discovery")
     assert out["qualification_update"]["changes"] == [same]
     assert "cadastro" not in out["response_text"]
+
+
+def test_v1_verified_conflict_insisting_never_loops_into_a_question_and_keeps_serving_the_turn():
+    # Turno 2 do mesmo cliente: a conversa não altera o cadastro, então a mudança conflita de novo.
+    # A resposta continua sem pergunta, atende a dúvida e o fato do turno anterior segue na ficha.
+    message = "Eu sou a Ana mesmo. Onde fica a escola?"
+    change = {**NAME_CONFLICT, "quote": "Eu sou a Ana"}
+    out = call(known_self(message, [GOAL], history=[
+        {"role": "user", "text": "Meu nome é Ana. Quero mudar de área."},
+        {"role": "bot", "text": "Entendi. O nome que você informou é diferente do que consta no cadastro, "
+                                "e por aqui não consigo alterá-lo."}]),
+        changes=[change], kind="factual", draft="Fica no centro.")
+    assert out["qualification_update"]["changes"] == []
+    assert out["response_text"].startswith("Fica no centro.")
+    _notice(out, "nome")
+    assert out["qualification_update"]["target"] is None and out["pending"] is None
+
+
+def test_v1_verified_conflict_notice_does_not_replace_the_answer_to_a_sourced_doubt():
+    data = known_self("Meu nome é Ana. Quanto custa?", grounded_facts={
+        "prices": [{"modality": "upfront", "value": 1200}], "other_numbers": []})
+    out = call(data, changes=[NAME_CONFLICT], kind="factual", draft="O valor à vista é R$ 1.200,00.")
+    assert out["response_text"].startswith("O valor à vista é R$ 1.200,00.")
+    _notice(out, "nome")

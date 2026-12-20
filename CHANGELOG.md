@@ -5,10 +5,28 @@
 - Conflito com o cadastro verificado (v1): uma mudança que contradiz ou apaga um dado `verified`
   (ex.: outro nome de tratamento) deixa de derrubar a proposta inteira. Só essa mudança cai; as
   demais mudanças e os fatos independentes do mesmo turno (ex.: objetivo) são mantidos, a ação é
-  `hold` (sem convite nem nova sondagem, mesmo com a ficha completa) e a resposta termina com uma
-  pergunta de catálogo sobre aquele campo ("Notei que o nome que você informou é diferente do que
-  consta no cadastro, que continua valendo. Qual está correto?"), sem repetir nenhum dos valores.
-  Evidência inválida em qualquer outra mudança continua rejeitando a proposta inteira.
+  `hold` (sem convite nem nova sondagem, mesmo com a ficha completa) e a resposta ganha um aviso
+  declarativo de catálogo ("O nome que você informou é diferente do que consta no cadastro, e por
+  aqui não consigo alterá-lo."), sem pergunta, sem prometer alteração e sem repetir os valores.
+  O aviso acompanha a resposta às dúvidas do turno, não a substitui. Evidência inválida em
+  qualquer outra mudança continua rejeitando a proposta inteira.
+- A guarda de frase de checagem ("Preciso confirmar se a turma de quarta à noite...") só deixa
+  passar a turma cujo dia, período, relógio e código (quando citado) vêm da mesma opção de uma
+  fonte da oferta (playbook, `knowledge`, rótulos dos fatos canônicos). Antes juntava as
+  palavras de todas as fontes: "quarta de manhã" + "sábado à noite" autorizava "quarta à noite",
+  a fala do cliente ("só posso quarta à noite") valia como oferta e "19:00" autorizava "21h".
+  O pareamento estrito só vale para a forma inequívoca de uma frase (`(dia+ horário)+`, como
+  "quarta de manhã e sábado à noite" ou "quartas e sextas à noite"). Outra forma com dia e
+  horário ("à noite, às quartas, das 19h") vira uma opção frouxa com todos os tokens da frase, e
+  dia e horário em frases separadas da mesma fonte ("Dia: quarta. Horário: 19h.") também: tudo o
+  que está lá chega ao revisor, inclusive uma combinação inexistente. Nunca se cruzam fontes
+  nem itens. O cliente pode repetir o pedido ("a turma que você pediu") e a pergunta de
+  existência ("se há turma à noite") continua indo ao revisor. Dia abreviado ("seg e qua") ou
+  numerado ("2ª e 4ª feira") conta como o nome do dia só em contexto de dia (lista, faixa,
+  "feira" ou horário ao lado); uma faixa de horário cobre os períodos do início até antes do
+  fim ("das 8h às 17h" é manhã e tarde), e o relógio é só o início. Limite: só dia, período,
+  relógio e código, em frase de checagem declarativa; afirmação direta e atributos do curso
+  seguem com o revisor.
 - Modelo e esforço de raciocínio só para o revisor (revisão do rascunho e conferência
   de conflito de fontes): `LLM_REVIEW_MODEL` (padrão: `LLM_MODEL`) e
   `LLM_REVIEW_EFFORT` (`none`, `low` ou `medium`; padrão: ausente). Sem as variáveis, o
