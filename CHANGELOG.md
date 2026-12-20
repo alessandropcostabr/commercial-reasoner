@@ -2,6 +2,8 @@
 
 ## Em revisão
 
+- Telemetria: a linha `llm_call` ganha `cache_write_tokens`, lido de `usage.prompt_tokens_details.cache_write_tokens` quando o modelo/provedor informa (alguns informam, outros não). Ausente ou inválido fica `None`, nunca zero. Só contagem, sem conteúdo.
+- Teste: jornada sintética de dez turnos (sete sem a fonte de duração, três com a fonte 9001) em `tests/fixtures/journey-ten-turns.json` e `tests/service/test_ten_turn_journey.py`, sem LLM real. Texto, estado, citação e pendência são verificados por funções separadas, cada uma com teste de que reprova sozinha.
 - Conflito com o cadastro verificado (v1): uma mudança que contradiz ou apaga um dado `verified`
   (ex.: outro nome de tratamento) deixa de derrubar a proposta inteira. Só essa mudança cai; as
   demais mudanças e os fatos independentes do mesmo turno (ex.: objetivo) são mantidos, a ação é

@@ -1193,7 +1193,7 @@ def _log_provider_call(
         "llm_call correlation_token=%s attempt=%d host=%s model=%s role=%s effort=%s "
         "returned_model=%s request_id=%s "
         "finish_reason=%s input_tokens=%s cached_tokens=%s output_tokens=%s reasoning_tokens=%s "
-        "duration_ms=%.1f",
+        "cache_write_tokens=%s duration_ms=%.1f",
         req.correlation_token, req._attempt, _safe(host), _safe(model), role, _safe(effort),
         _safe(_dig(body, "model")),
         _safe(resp.headers.get("x-request-id")), _safe(_dig(body, "choices", 0, "finish_reason")),
@@ -1201,6 +1201,8 @@ def _log_provider_call(
         _count(_dig(body, "usage", "prompt_tokens_details", "cached_tokens")),
         _count(_dig(body, "usage", "completion_tokens")),
         _count(_dig(body, "usage", "completion_tokens_details", "reasoning_tokens")),
+        # Só alguns modelos/provedores informam a escrita de cache; nos demais fica None.
+        _count(_dig(body, "usage", "prompt_tokens_details", "cache_write_tokens")),
         (perf_counter() - started) * 1000,
     )
 
