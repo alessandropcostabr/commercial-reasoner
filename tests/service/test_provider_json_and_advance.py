@@ -8,7 +8,7 @@ import json
 import httpx
 import pytest
 from test_empty_draft_and_refusal import (
-    ADVANCE, NO_CONFLICT, NO_OFF_TOPIC, NOTHING, PAUSE, RAW_PROOF_OK, SUPPORTED, _asked_age, _kinds, _turn,
+    ADVANCE, NO_CONFLICT, NO_OFF_TOPIC, NOTHING, PAUSE, RAW_PROOF_OK, SUPPORTED, _asked_age, _kinds, _routed, _turn,
 )
 from test_product_qualification import full
 
@@ -190,3 +190,51 @@ def test_v1_the_independent_proof_is_never_overridden_for_the_declaration(monkey
     assert action != "offer" and "?" not in text
     action, _, _, _ = _advance(monkeypatch, extract=_extract("factual"), proof='{"rejected":["factual"],"kind_ok":false}')
     assert action != "offer"
+
+
+# --- sexta medição real: a conferência reprovava o `factual` errado da fala que só declara avanço ---
+def _proof_by_label(monkeypatch, message, extract, *, label_rejected="factual", intent_ok=True):
+    """Conferência que reprova o rótulo `label_rejected` e aprova o resto; devolve o que ela recebeu."""
+    got = []
+    queues = dict(extract=[extract], generate=[DRAFT, DRAFT], verify=[SUPPORTED, SUPPORTED], conflict=[NO_CONFLICT],
+                  off_topic=[NO_OFF_TOPIC], proof=[])
+    _routed(monkeypatch, **queues)
+    inner = llm._provider_request
+
+    async def provider(req, messages, **kwargs):
+        if messages[0]["content"].startswith("Revise a extração"):
+            proposal = json.loads(messages[-1]["content"])["proposal"]
+            got.append(proposal["kind"])
+            rejected = [] if intent_ok else ["intent"]
+            return json.dumps({"rejected": rejected + ([label_rejected] if proposal["kind"] == label_rejected else []),
+                               "kind_ok": proposal["kind"] != label_rejected})
+        return await inner(req, messages, **kwargs)
+
+    monkeypatch.setattr(llm, "_provider_request", provider)
+    out = json.loads(serialize(reason(ReasonRequest.model_validate(full(message, intent="research")), llm.llm_generate,
+                                      llm.llm_verify, llm.llm_extract)))
+    return got, out["qualification_update"], out["response_text"]
+
+
+def test_v1_the_proof_receives_discovery_for_a_bare_declaration_of_advance_labeled_factual(monkeypatch):
+    # Real run: "Gostei. Quero avançar." came back factual (intent=advance right) and the proof rejected the
+    # wrong `factual`, which took the offer down (0 of 6 rejected before the new proof text, 2 of 6 after).
+    got, update, text = _proof_by_label(monkeypatch, ADVANCE, _extract("factual"))
+    assert got == ["discovery"]
+    assert (update["action"], [c["id"] for c in update["changes"]]) == ("offer", ["intent"]) and "Que bom, Ana" in text
+
+
+@pytest.mark.parametrize("message,quote", [
+    ("Quero avançar, mas me explica a matrícula.", "Quero avançar"),
+    ("Quero avançar. Me passa o preço.", "Quero avançar."),
+    ("Se for barato, quero avançar.", "quero avançar"),
+    ("Não quero avançar ainda.", "quero avançar"),
+])
+def test_v1_a_request_labeled_factual_still_reaches_the_proof_as_factual(monkeypatch, message, quote):
+    got, update, _ = _proof_by_label(monkeypatch, message, _extract("factual", [{**ADV, "quote": quote}]))
+    assert got == ["factual"] and update["action"] != "offer"
+
+
+def test_v1_when_the_proof_rejects_the_intent_of_the_declaration_there_is_still_no_offer(monkeypatch):
+    got, update, _ = _proof_by_label(monkeypatch, ADVANCE, _extract("factual"), intent_ok=False)
+    assert got == ["discovery"] and update["changes"] == [] and update["action"] != "offer"

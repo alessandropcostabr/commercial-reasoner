@@ -930,6 +930,10 @@ def _llm_extract_qualification(req: ReasonRequest) -> list[dict]:
     second = _directed_extraction(req, ask, parsed, proposal, facts)
     if second is not None:
         (proposal, facts), directed = second
+    if proposal.kind == "factual" and declares_only_advance(req.message, proposal.changes, facts, proposal.clear):
+        # A bare declaration of advance is not a question, whatever the label said. Settled on the proposal,
+        # before the proof, so the proof judges the right label instead of rejecting a wrong `factual`.
+        proposal = proposal.model_copy(update={"kind": "discovery"})
     labels = [c.id for c in proposal.changes] + [f["kind"] for f in facts] + list(proposal.clear)
     if not (labels or proposal.age_rule):
         # Nothing to prove, whatever the kind: a doubt or a greeting only gets a sourced answer.
@@ -973,8 +977,6 @@ def _llm_extract_qualification(req: ReasonRequest) -> list[dict]:
     kept = [c for c in proposal.changes if c.id not in rejected]
     clear = [k for k in proposal.clear if k not in rejected]
     facts = [f for f in facts if f["kind"] not in rejected]
-    if kind == "factual" and declares_only_advance(req.message, kept, facts, clear):
-        kind = "discovery"  # a bare declaration of advance is not a question, whatever the label said
     req._qualification_proposal = proposal.model_copy(update={
         "changes": kept, "clear": clear,
         "kind": kind, "age_rule": proposal.age_rule and "age_rule" not in rejected,
