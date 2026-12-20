@@ -382,23 +382,27 @@ class TurnProposal(WireModel):
         return self
 
 
-def supported_changes(q: Qualification, proposal: TurnProposal, message: str, facts=()) -> list[Change]:
+def supported_changes(
+    q: Qualification, proposal: TurnProposal, message: str, facts=(),
+) -> tuple[list[Change], list[str]]:
     """Check structure and literal evidence after semantic verification.
 
-    Reject the whole proposal on a conflicting scope or an impossible operation.
+    Reject the whole proposal on a conflicting scope or an impossible operation. A change that
+    contradicts the integrator's verified record is the exception: only it is dropped, and its
+    id is returned so the reply can ask about that field while the turn's other evidence stays.
     The provider must separately verify that the quote entails the operation.
     """
-    changes = proposal.changes
+    changes, conflicts = [], []
     known = {item.id: item.value for item in q.known}
     configured = {field.id: field for field in q.fields}
     beneficiary = known.get("beneficiary")
     confirmed = set(known) | {fact.kind for fact in facts if fact.source == "customer"}
-    for change in changes:
+    for change in proposal.changes:
         if change.id == "beneficiary" and change.op == "set":
             if beneficiary is not None and beneficiary != change.value:
                 raise ValueError("beneficiary conflict requires a new scope")
             beneficiary = change.value
-    for change in changes:
+    for change in proposal.changes:
         if not change.quote.strip() or change.quote not in message or "?" in change.quote:
             raise ValueError("invalid current evidence")
         if bare_reply(change.quote) in AFFIRMATIVE | HEDGED:
@@ -425,8 +429,24 @@ def supported_changes(q: Qualification, proposal: TurnProposal, message: str, fa
             for item in q.known
         ):
             # A conversation never edits or erases the integrator's verified record.
-            raise ValueError("conflict with verified data")
-    return changes
+            conflicts.append(change.id)
+        else:
+            changes.append(change)
+    order = [field.id for field in q.ordered_fields]
+    return changes, sorted(conflicts, key=order.index)
+
+
+VERIFIED_CONFLICT_LABEL = {
+    "contact_name": "o nome", "student_name": "o nome da pessoa que vai estudar",
+    "age_eligible": "o requisito de idade", "student_age": "a idade",
+    "payer": "quem fica responsável pelo pagamento",
+}
+
+
+def verified_conflict_question(field: str) -> str:
+    """Catalog text: names the field, never repeats either value."""
+    label = VERIFIED_CONFLICT_LABEL.get(field, "esse dado")
+    return f"Notei que {label} que você informou é diferente do que consta no cadastro, que continua valendo. Qual está correto?"
 
 
 def qualification_question(target: str, beneficiary: str | None) -> str:

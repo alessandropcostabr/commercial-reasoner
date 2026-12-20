@@ -2,6 +2,13 @@
 
 ## Em revisão
 
+- Conflito com o cadastro verificado (v1): uma mudança que contradiz ou apaga um dado `verified`
+  (ex.: outro nome de tratamento) deixa de derrubar a proposta inteira. Só essa mudança cai; as
+  demais mudanças e os fatos independentes do mesmo turno (ex.: objetivo) são mantidos, a ação é
+  `hold` (sem convite nem nova sondagem, mesmo com a ficha completa) e a resposta termina com uma
+  pergunta de catálogo sobre aquele campo ("Notei que o nome que você informou é diferente do que
+  consta no cadastro, que continua valendo. Qual está correto?"), sem repetir nenhum dos valores.
+  Evidência inválida em qualquer outra mudança continua rejeitando a proposta inteira.
 - Modelo e esforço de raciocínio só para o revisor (revisão do rascunho e conferência
   de conflito de fontes): `LLM_REVIEW_MODEL` (padrão: `LLM_MODEL`) e
   `LLM_REVIEW_EFFORT` (`none`, `low` ou `medium`; padrão: ausente). Sem as variáveis, o
