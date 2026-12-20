@@ -26,6 +26,13 @@ Use the same offline suite and locked development dependencies as CI:
 uv run --locked --extra service pytest -q --cov --cov-report=term-missing --cov-report=xml:coverage.xml
 ```
 
+CI installs the locked test dependencies using wheels only (`uv sync
+--frozen --extra service --no-build --no-install-project`), then runs with
+`PYTHONPATH=src` and `uv run --no-sync --no-build`. This avoids dependency
+and local package build scripts during CI installation. The same imports and
+tests are exercised from source; package build/install validation remains a
+separate local development check.
+
 The XML report contains line and branch coverage of `src/` with relative
 paths. CI uploads `python-coverage` for every successful test run, without
 requiring a Sonar token or a live-model API key. Skipped real-model tests are
