@@ -141,12 +141,22 @@ def test_focus_blocks_another_question():
     assert "?" not in out["response_text"]
 
 
-def test_rejected_draft_uses_hold_not_question_and_keeps_independent_evidence():
-    out = run(payload(), FIXTURE["expected_update"]["changes"], supported=False)
+def test_rejected_draft_with_a_question_in_the_message_uses_hold_and_keeps_independent_evidence():
+    # Protects: a vetoed draft never leaves, and a customer question is never answered by the catalog
+    # question. (With only a declaration and no question the engine's own question may leave: see below.)
+    data = payload(FIXTURE["request"]["message"] + " Quanto dura o curso?")
+    out = run(data, FIXTURE["expected_update"]["changes"], supported=False)
     assert out["qualification_update"]["action"] == "hold"
     assert out["qualification_update"]["changes"] == FIXTURE["expected_update"]["changes"]
     assert "?" not in out["response_text"]
     assert "equipe" not in out["response_text"]
+
+
+def test_rejected_draft_after_a_declaration_without_question_keeps_the_planned_ask_without_the_draft():
+    out = run(payload(), FIXTURE["expected_update"]["changes"], supported=False, draft="Texto vetado.")
+    assert out["qualification_update"]["action"] == "ask"
+    assert out["qualification_update"]["changes"] == FIXTURE["expected_update"]["changes"]
+    assert "vetado" not in out["response_text"] and out["response_text"].count("?") == 1
 
 
 def test_unverified_quote_is_discarded():
@@ -2211,3 +2221,164 @@ def test_v1_a_refusal_with_a_malformed_field_id_still_holds_the_turn(monkeypatch
     _, _, proposal = _one(monkeypatch, quote + " Quero avançar.", changes=[INTENT_CHANGE, bad],
                           data=known_self(quote + " Quero avançar."))
     assert [c.id for c in proposal.changes] == ["intent"] and proposal.kind == "inconclusive"
+
+
+# --- "Sim" depois do convite comprovado para informar valores; offer com os dois rascunhos vetados ---
+PRICE_INVITE = "Se quiser, posso informar os valores do curso."
+PRICES = {"prices": [{"modality": "upfront", "value": 1500.0, "description": None}], "other_numbers": []}
+PRICE_DRAFT = "O valor à vista do curso é R$ 1.500,00."
+
+
+def _invite_data(message="Sim", history=None, *, prices=PRICES, intent="research", **extra):
+    data = full(message, intent=intent, **extra)
+    data["history"] = [{"role": "user", "text": "É para mim. Quero consertar motos. Estou só pesquisando."},
+                       {"role": "bot", "text": PRICE_INVITE}] if history is None else history
+    if prices is not None:
+        data["grounded_facts"] = prices
+    return data
+
+
+@pytest.mark.parametrize("text,recognized", [
+    ("Se quiser, posso informar os valores do curso.", True),
+    ("Quer que eu informe o valor?", True),
+    ("Quer receber os valores?", True),
+    ("Posso enviar o investimento do curso?", True),
+    ("Gostei de saber. Se quiser, posso informar os valores.", True),
+    ("Se quiser, posso informar a data de início.", False),  # outro assunto
+    ("Se quiser, posso informar os valores do curso e a data de início.", False),  # dois assuntos
+    ("Não posso informar os valores.", False),
+    ("Posso informar os valores depois da matrícula.", False),  # condição
+    ("Qual horário você prefere? Se quiser, posso informar os valores.", False),  # outra pergunta antes
+    ("Os valores do curso são R$ 1.500,00.", False),
+    ("", False),
+])
+def test_v1_the_price_invitation_is_recognized_by_a_fixed_conservative_rule(text, recognized):
+    from commercial_reasoner.service.reasoning import invites_price
+    assert invites_price(text) is recognized
+
+
+@pytest.mark.parametrize("reply", ["Sim", "Pode ser", "Claro", "Ok"])
+@pytest.mark.parametrize("kind", ["inconclusive", "factual", "discovery"])
+def test_v1_a_bare_yes_after_the_proven_price_invitation_answers_with_the_published_price(reply, kind):
+    out = call(_invite_data(reply), kind=kind, draft=PRICE_DRAFT)
+    update = out["qualification_update"]
+    assert (update["action"], update["changes"]) == ("answer", [])
+    assert out["response_text"] == PRICE_DRAFT and out["state_update"] == {"set": [], "clear": []}
+    assert "?" not in out["response_text"]
+
+
+def test_v1_the_generator_is_told_to_answer_with_the_published_prices_only_after_the_accepted_invitation():
+    from commercial_reasoner.service import llm
+    seen = []
+
+    def generate(req):
+        seen.append(llm.build_messages(req)[0]["content"])
+        return GeneratedTurn(response_text=PRICE_DRAFT)
+
+    call(_invite_data("Sim"), kind="inconclusive", generate=generate)
+    call(_invite_data("Sim", history=[]), kind="inconclusive", generate=generate)
+    assert "aceitou o convite para informar os valores" in seen[0]
+    assert "aceitou o convite" not in seen[1]
+
+
+def test_v1_when_no_draft_is_approved_the_accepted_price_invitation_gets_the_fixed_published_price():
+    out = call(_invite_data("Sim"), kind="inconclusive", draft="Texto vetado.", review=False)
+    assert out["qualification_update"]["action"] == "answer"
+    assert out["response_text"] == PRICE_DRAFT and "vetado" not in out["response_text"]
+    # Same gate as any text: a published price that the fixed text must match.
+    assert out["commitment_category"] == "preco"
+
+
+def test_v1_the_accepted_price_invitation_never_records_intent_payer_or_class_choice():
+    change = {"id": "intent", "op": "set", "value": "advance", "quote": "Sim"}
+    out = call(_invite_data("Sim"), kind="inconclusive", changes=[change],
+               facts=[{"kind": "class_choice", "value": "sábado", "source": "customer", "quote": "Sim"}],
+               draft=PRICE_DRAFT)
+    assert out["qualification_update"]["changes"] == [] and out["state_update"]["set"] == []
+
+
+@pytest.mark.parametrize("name,data,reply,kind", [
+    ("sem comprovante: último item é do cliente", _invite_data("Sim", history=[
+        {"role": "bot", "text": PRICE_INVITE}, {"role": "user", "text": "Quero consertar motos."}]), "Sim", "inconclusive"),
+    ("sem histórico", _invite_data("Sim", history=[]), "Sim", "inconclusive"),
+    ("convite escrito pelo cliente", _invite_data("Sim", history=[
+        {"role": "user", "text": PRICE_INVITE}]), "Sim", "inconclusive"),
+    ("convite sobre outro assunto", _invite_data("Sim", history=[
+        {"role": "bot", "text": "Se quiser, posso informar a data de início."}]), "Sim", "inconclusive"),
+    ("convite com outra pergunta antes", _invite_data("Sim", history=[
+        {"role": "bot", "text": "Qual horário você prefere? Se quiser, posso informar os valores."}]), "Sim", "inconclusive"),
+    ("texto do esclarecimento", _invite_data("Sim", history=[
+        {"role": "bot", "text": "Só para esclarecer: o curso é para você ou para outra pessoa?"}]), "Sim", "inconclusive"),
+    ("texto da pausa", _invite_data("Sim", history=[
+        {"role": "bot", "text": "Entendi. Se surgir alguma dúvida, é só perguntar."}]), "Sim", "inconclusive"),
+    ("acho que sim", _invite_data("Acho que sim"), "Acho que sim", "inconclusive"),
+    ("não", _invite_data("Não"), "Não", "inconclusive"),
+    ("sem preço publicado", _invite_data("Sim", prices=None), "Sim", "inconclusive"),
+    ("sem preço à vista publicado", _invite_data("Sim", prices={"prices": [
+        {"modality": "installment", "value": 300.0, "description": None}], "other_numbers": []}), "Sim", "inconclusive"),
+])
+def test_v1_controls_that_must_stay_in_hold(name, data, reply, kind):
+    out = call(data, kind=kind, draft="Entendi.")
+    assert out["qualification_update"]["action"] == "hold", name
+    assert "1.500" not in out["response_text"], name
+
+
+def test_v1_an_open_focus_blocks_the_accepted_price_invitation():
+    data = _invite_data("Sim", intent=None)
+    data["qualification"].update(asked=["intent"], focus="intent")
+    out = call(data, kind="inconclusive", draft="Que bom.")
+    assert out["qualification_update"]["action"] == "hold"
+
+
+def test_v1_a_change_of_student_a_blocked_kind_or_a_refused_correction_still_block_the_accepted_invitation():
+    other = {"id": "beneficiary", "op": "set", "value": "other", "quote": "Sim"}
+    out = call(_invite_data("Sim"), kind="inconclusive", changes=[other], draft=PRICE_DRAFT)
+    assert out["qualification_update"]["action"] == "clarify"
+    out = call(_invite_data("Sim"), kind="blocked", draft=PRICE_DRAFT)
+    assert out["qualification_update"]["action"] == "hold"
+    # "Sim" quoted as a new intent corrects the one in force and is refused: the turn holds.
+    advance = {"id": "intent", "op": "set", "value": "advance", "quote": "Sim"}
+    out = call(_invite_data("Sim"), kind="inconclusive", changes=[advance], draft=PRICE_DRAFT)
+    assert out["qualification_update"]["action"] == "hold" and out["qualification_update"]["changes"] == []
+
+
+def test_v1_a_vetoed_offer_after_a_declaration_delivers_only_the_fixed_invitation():
+    # Real model (Q4.2): "Gostei. Quero avançar." with a complete record; both drafts vetoed.
+    out = call(full("Gostei. Quero avançar.", intent="advance"), kind="discovery", draft="Texto vetado.", review=False)
+    update = out["qualification_update"]
+    assert update["action"] == "offer" and out["response_text"] == "Gostaria de conversar sobre o próximo passo?"
+    assert "vetado" not in out["response_text"]
+
+
+def test_v1_a_vetoed_offer_to_a_message_with_a_question_stays_hold():
+    out = call(full("Quero avançar. Quanto custa?", intent="advance"), kind="discovery", draft="Texto vetado.", review=False)
+    assert out["qualification_update"]["action"] == "hold" and "Gostaria" not in out["response_text"]
+
+
+def test_v1_a_vetoed_offer_with_a_pending_or_in_another_kind_stays_hold():
+    out = call(full("Quero avançar. Quanto dura o curso?", intent="advance"), kind="factual", draft="", pending="duração")
+    assert out["qualification_update"]["action"] == "hold"
+    out = call(full("Gostei. Quero avançar.", intent="advance"), kind="factual", draft="Texto vetado.", review=False)
+    assert "vetado" not in out["response_text"] and out["response_text"] != "Gostaria de conversar sobre o próximo passo?"
+
+
+def test_v1_a_yes_after_our_own_offer_invitation_is_still_a_hold_with_an_inconclusive_extraction():
+    # Documents today's behavior (no contract rule for the next step after an accepted offer): not a price
+    # invitation, so nothing accepts it and the inconclusive extraction keeps the plan in hold.
+    data = full("Sim", intent="advance")
+    data["history"] = [{"role": "bot", "text": "Gostaria de conversar sobre o próximo passo?"}]
+    out = call(data, kind="inconclusive", draft="Que bom.")
+    assert out["qualification_update"]["action"] == "hold"
+
+
+def test_v1_a_described_price_is_never_put_in_the_fixed_text_because_the_description_may_restrict_it():
+    # Codex review (P2): "Somente para ex-alunos" would be lost by the fixed sentence.
+    restricted = {"prices": [{"modality": "upfront", "value": 1500.0, "description": "Somente para ex-alunos"}],
+                  "other_numbers": []}
+    out = call(_invite_data("Sim", prices=restricted), kind="inconclusive", draft="Texto vetado.", review=False)
+    assert "1.500" not in out["response_text"] and "vetado" not in out["response_text"]
+    assert out["qualification_update"]["action"] == "hold"
+    # With an approved draft the generator still answers (the reviewer sees the description).
+    out = call(_invite_data("Sim", prices=restricted), kind="inconclusive",
+               draft="O valor à vista é R$ 1.500,00, somente para ex-alunos.")
+    assert out["qualification_update"]["action"] == "answer" and "ex-alunos" in out["response_text"]

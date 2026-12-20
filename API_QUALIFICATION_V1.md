@@ -283,6 +283,15 @@ garante a sequência antes de filtrar, omitir ou cortar falas. Sem prova,
 excluir o contexto que criaria falsa adjacência. Não buscar o último bot
 ignorando mensagens intermediárias. O convite informativo não é `ask`.
 
+Convite reconhecido por regra fixa: oferta de informar, enviar ou receber os
+valores, preço ou investimento, como última frase do último item do bot e sem
+outra pergunta antes. Um “sim” isolado depois dele, sem foco aberto e sem
+outro impedimento, responde com os valores publicados (`answer`), mesmo que a
+extração diga `inconclusive`: o gerador recebe a instrução e, sem rascunho
+aprovado, sai um texto fixo com os preços à vista de `grounded_facts`. Sem
+preço à vista publicado, o convite não é reconhecido e o turno fica em `hold`.
+Nunca grava intenção, pagador ou turma.
+
 ## 4. Decisão em cada turno
 
 1. Priorizar pedido humano. Seguir o contrato vigente para matrícula direta,

@@ -495,6 +495,13 @@ def build_messages(req: ReasonRequest) -> list[dict]:
             + json.dumps({"profile": req._qualification_profile,
                           "plan": req._qualification_plan.model_dump()}, ensure_ascii=False)
         )
+        if req._price_invite:
+            prompt += (
+                "\nO cliente aceitou o convite para informar os valores: informe os valores publicados em "
+                "grounded_facts, em frases declarativas e sem pergunta. Esta instrução prevalece sobre a "
+                "regra de não citar valores. Não registre intenção, pagador ou turma e não prometa nada "
+                "além do valor."
+            )
     msgs: list[dict] = [{"role": "system", "content": prompt}]
     for turn in req.history:
         # A fala já enviada mostra o que foi respondido; sem ela o modelo reabre
