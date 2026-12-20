@@ -36,6 +36,7 @@ from .contract import (
 from .product_qualification import (
     AFFIRMATIVE, AGE_FIELDS, HEDGED, STATE_FIELDS, QualificationUpdate, bare_reply, decide,
     misattributed, project, qualification_question, supported_changes,
+    _same_value, corrects_current, refusal_holds,
     verified_conflict_notice,
 )
 from .qualification import (
@@ -649,8 +650,9 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
             return finish(_CLARIFY_TEXT, plan)
         try:
             changes, conflicts, rejected = supported_changes(q, proposal, req.message, original_facts)
-            # An invalid decline, reopen or clear leaves alone, but the turn must not insist on that field.
-            insist = any(c.op in {"decline", "reopen", "clear"} for c in rejected)
+            # A refused item leaves alone, but the turn must not invite on an outdated value or insist
+            # on a field the person may have refused.
+            insist = any(refusal_holds(q, original_facts, c.id, c.value, c.op) for c in rejected)
             beneficiary = proposed_beneficiary
             applicable = {f.id for f in q.fields if f.applies(beneficiary) is True}
             verified = [
@@ -663,6 +665,10 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
             ]
             # Annex C: only an explicit retraction in the current message removes a choice.
             retracted = retracts_choice(req.message)
+            insist = insist or any(
+                corrects_current(q, original_facts, f["kind"], f.get("value")) for f in proposed
+                if isinstance(f, dict) and isinstance(f.get("kind"), str)
+                and not any(v.kind == f["kind"] and _same_value(v.value, f.get("value")) for v in verified))
             clear = []
             for kind in proposal.clear:
                 if kind in {f.kind for f in verified}:

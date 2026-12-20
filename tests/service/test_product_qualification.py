@@ -1986,3 +1986,131 @@ def test_v1_a_redundant_clear_next_to_the_new_value_is_dropped_without_holding_t
     assert out["state_update"]["clear"] == []
     assert [f["value"] for f in out["state_update"]["set"]] == ["sábado de manhã"]
     assert out["qualification_update"]["action"] != "hold"
+
+
+# --- Recusar um item não pode deixar o turno convidar sobre um valor desatualizado ---
+FIFTEEN = "Ela tem 15 anos e não atende ao requisito."
+SEVENTEEN = "Ela tem 17 anos e atende ao requisito."
+
+
+def _age_changes(age, eligible, quote):
+    return [{"id": "student_age", "op": "set", "value": age, "quote": quote},
+            {"id": "age_eligible", "op": "set", "value": eligible, "quote": quote}]
+
+
+def _age_policy(message, **kwargs):
+    return age_data("age_eligible", age=None, fit="unknown", schedule=None, message=message, **kwargs)
+
+
+@pytest.mark.parametrize("message,age,eligible", [(FIFTEEN, 15, False), (SEVENTEEN, 17, True)])
+def test_v1_age_not_collected_by_the_policy_never_takes_the_collected_eligibility_with_it(message, age, eligible):
+    # Policy that only collects age_eligible: student_age leaves just for not being collected.
+    out = run(_age_policy(message), _age_changes(age, eligible, message), kind="age_question", age_rule=True)
+    update = out["qualification_update"]
+    assert [(c["id"], c["value"]) for c in update["changes"]] == [("age_eligible", eligible)]
+    assert update["action"] != "offer" and (eligible or update["action"] == "hold")
+
+
+def test_v1_negative_eligibility_stays_when_the_age_is_reproved_but_positive_leaves_and_holds(monkeypatch):
+    for eligible in (False, True):
+        message = FIFTEEN if eligible is False else SEVENTEEN
+        _, _, proposal = _proof(monkeypatch, message, changes=_age_changes(15 if not eligible else 17, eligible, message),
+                                kind="age_question", age_rule=True, data=_age_policy(message),
+                                verdict={"rejected": ["student_age"], "kind_ok": True})
+        if eligible:
+            assert proposal.changes == [] and proposal.kind == "inconclusive"
+        else:
+            assert [(c.id, c.value) for c in proposal.changes] == [("age_eligible", False)]
+
+
+def test_v1_age_that_is_invalid_for_another_reason_takes_only_the_positive_eligibility(monkeypatch):
+    bad_age = {"id": "student_age", "op": "set", "value": "quinze", "quote": "Ela tem 15 anos"}
+    for eligible, kept in ((True, []), (False, [("age_eligible", False)])):
+        _, _, proposal = _proof(monkeypatch, FIFTEEN, kind="age_question", age_rule=True, data=_age_policy(FIFTEEN),
+                                changes=[bad_age, {"id": "age_eligible", "op": "set", "value": eligible,
+                                                   "quote": "não atende ao requisito"}], verdict=OK)
+        assert [(c.id, c.value) for c in proposal.changes] == kept
+        assert (proposal.kind == "inconclusive") is (eligible is True)
+
+
+def _held(proposal):
+    return proposal is not None and proposal.kind == "inconclusive"
+
+
+def test_v1_a_refused_correction_of_a_value_in_force_holds_the_turn_keeping_the_old_value(monkeypatch):
+    # Eligibility true in force; "na verdade ela tem 15" refused: the turn must not invite on the old value.
+    message = "Na verdade ela tem 15 anos e não atende ao requisito."
+    change = {"id": "age_eligible", "op": "set", "value": False, "quote": "não atende ao requisito"}
+    _, _, refused = _proof(monkeypatch, message, changes=[change], kind="age_question", age_rule=True,
+                           data=age_data("age_eligible", age=True, fit="pass", schedule=None, message=message),
+                           verdict={"rejected": ["age_eligible"], "kind_ok": True})
+    assert _held(refused) and refused.changes == []
+    # Schedule in force (night) and the new schedule refused: old value intact, hold.
+    _, facts, refused = _proof(monkeypatch, CORRECTION, facts=[SATURDAY_FACT], kind="recommendation",
+                               data=known_self(CORRECTION, [NIGHT]),
+                               verdict={"rejected": ["schedule_preference"], "kind_ok": True})
+    assert _held(refused) and facts == []
+
+
+def test_v1_a_refused_item_on_an_empty_field_does_not_block(monkeypatch):
+    _, _, proposal = _proof(monkeypatch, CORRECTION, facts=[SATURDAY_FACT], kind="recommendation",
+                            data=known_self(CORRECTION), verdict={"rejected": ["schedule_preference"], "kind_ok": True})
+    assert proposal.kind == "recommendation"
+    # Refusing the same value already in force is not a correction either.
+    _, _, proposal = _proof(monkeypatch, CORRECTION, facts=[NIGHT | {"quote": "Só posso estudar sábado de manhã."}],
+                            kind="recommendation", data=known_self(CORRECTION, [NIGHT]),
+                            verdict={"rejected": ["schedule_preference"], "kind_ok": True})
+    assert proposal.kind == "recommendation"
+
+
+@pytest.mark.parametrize("kind", ["objection", "constraint"])
+def test_v1_a_refused_impediment_holds_the_turn(monkeypatch, kind):
+    fact_ = {"kind": kind, "value": "acha caro", "source": "customer", "quote": "Acho caro."}
+    _, facts, proposal = _proof(monkeypatch, "Acho caro. Quero avançar.", facts=[fact_], changes=[INTENT_CHANGE],
+                                kind="discovery", data=full("Acho caro. Quero avançar.", intent=None),
+                                verdict={"rejected": [kind], "kind_ok": True})
+    assert facts == [] and _held(proposal) and [c.id for c in proposal.changes] == ["intent"]
+
+
+@pytest.mark.parametrize("bad", [{"id": "goal", "op": "decline", "quote": "Prefiro não dizer."},
+                                 {"id": "goal", "op": "reopen", "quote": "Quero retomar."}])
+def test_v1_a_decline_or_reopen_refused_by_the_proof_holds_the_turn(monkeypatch, bad):
+    _, _, proposal = _proof(monkeypatch, "Prefiro não dizer. Quero retomar.", changes=[bad, INTENT_CHANGE | {
+        "quote": "Quero retomar."}], kind="discovery", data=known_self("x"),
+        verdict={"rejected": ["goal"], "kind_ok": True})
+    assert _held(proposal) and [c.id for c in proposal.changes] == ["intent"]
+
+
+def test_v1_a_clear_refused_by_the_proof_holds_the_turn(monkeypatch):
+    _, _, proposal = _proof(monkeypatch, "Mudei de ideia.", clear=["goal"], kind="discovery",
+                            data=known_self("x", [GOAL]), verdict={"rejected": ["goal"], "kind_ok": True})
+    assert _held(proposal) and proposal.clear == []
+
+
+def test_v1_in_the_state_locks_a_refused_correction_holds_and_an_empty_field_does_not():
+    wrong = {"id": "intent", "op": "set", "value": "advance", "quote": "texto que não está na fala"}
+    held = call(full("Quero estudar à noite.", intent="research"), changes=[wrong], kind="discovery")
+    assert held["qualification_update"]["action"] != "offer"
+    assert held["qualification_update"]["action"] in {"hold", "pause"}
+    free = call(known_self("Quero estudar à noite."), changes=[wrong], kind="discovery")
+    assert free["qualification_update"]["action"] == "ask"  # no value in force, nothing to protect
+    # A fact dropped by the engine whose kind has a different value in force holds too.
+    outdated = call(known_self("Só posso sábado de manhã.", [NIGHT]), facts=[SATURDAY_FACT | {"quote": "não dito"}],
+                    kind="discovery")
+    assert outdated["qualification_update"]["action"] == "hold"
+    empty = call(known_self("Só posso sábado de manhã."), facts=[SATURDAY_FACT | {"quote": "não dito"}], kind="discovery")
+    assert empty["qualification_update"]["action"] != "hold"
+
+
+@pytest.mark.parametrize("change", [
+    {"id": ["intent"], "op": "set", "value": "advance", "quote": "Quero avançar."},
+    {"id": "intent", "op": ["set"], "value": "advance", "quote": "Quero avançar."},
+    {"id": {"x": 1}, "op": "set", "value": "advance", "quote": "Quero avançar."},
+])
+def test_v1_malformed_unhashable_items_leave_alone_without_aborting_the_turn(monkeypatch, change):
+    # Codex review (P2): a list in id/op made the set membership raise and aborted reasoning.
+    calls, facts, proposal = _proof(monkeypatch, "Quero avançar. Quero trabalhar em clínica.", changes=[change],
+                                    facts=[GOAL_QUOTE, {"kind": ["goal"], "value": "x", "source": "customer",
+                                                        "quote": "x"}], clear=[["goal"], {"a": 1}], verdict=OK,
+                                    data=known_self("Quero avançar. Quero trabalhar em clínica."))
+    assert [f["kind"] for f in facts] == ["goal"] and proposal is not None and proposal.changes == []

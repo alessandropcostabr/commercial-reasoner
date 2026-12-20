@@ -382,6 +382,38 @@ class TurnProposal(WireModel):
         return self
 
 
+NOT_COLLECTED = "not collected by this policy"
+IMPEDIMENTS = frozenset({"constraint", "objection"})
+INSISTING_OPS = frozenset({"decline", "reopen", "clear"})
+
+
+def _same_value(a, b) -> bool:
+    return str(a).strip().casefold() == str(b).strip().casefold()
+
+
+def corrects_current(q: Qualification, facts, field: str, value) -> bool:
+    """The item would have replaced a value already in force (known data or a recorded fact)."""
+    current = [i.value for i in q.known if i.id == field] + [f.value for f in facts if f.kind == field]
+    return bool(current) and not any(_same_value(c, value) for c in current)
+
+
+def refusal_holds(q: Qualification, facts, field, value=None, op="set") -> bool:
+    """Whether a refused item must leave the turn in hold instead of silently continuing.
+
+    Refusing the whole utterance used to block the turn; refusing one item must not let the turn
+    invite on an outdated value or on a field the person may have refused: a decline, reopen or
+    clear, an age item the policy collects, an impediment, or a correction of a value in force.
+    A refused item on an empty field does not block.
+    """
+    if not isinstance(field, str) or not isinstance(op, str):
+        return False
+    if op in INSISTING_OPS or field in IMPEDIMENTS:
+        return True
+    if field in AGE_FIELDS and field in {f.id for f in q.fields}:
+        return True
+    return corrects_current(q, facts, field, value)
+
+
 def supported_changes(
     q: Qualification, proposal: TurnProposal, message: str, facts=(),
 ) -> tuple[list[Change], list[str], list[Change]]:
@@ -394,7 +426,7 @@ def supported_changes(
     the reply can say so while the turn's other evidence stays. The provider must separately verify
     that the quote entails the operation.
     """
-    changes, conflicts, rejected = [], [], []
+    changes, conflicts, rejected, silent = [], [], [], set()
     known = {item.id: item.value for item in q.known}
     configured = {field.id: field for field in q.fields}
     beneficiary = known.get("beneficiary")
@@ -405,7 +437,7 @@ def supported_changes(
                 raise ValueError("beneficiary conflict requires a new scope")
             beneficiary = change.value
 
-    def invalid(change: Change) -> str | None:
+    def invalid(change: Change) -> str | None:  # noqa: C901
         if not change.quote.strip() or change.quote not in message or "?" in change.quote:
             return "invalid current evidence"
         if bare_reply(change.quote) in AFFIRMATIVE | HEDGED:
@@ -415,7 +447,7 @@ def supported_changes(
             return "evidence attributed to the wrong person"
         field = configured.get(change.id)
         if field is None:
-            return "not collected by this policy"  # e.g. a payer: the extra item goes, the rest stays
+            return NOT_COLLECTED  # e.g. a payer: the extra item goes, the rest stays
         if field.applies(beneficiary) is not True:
             return "inapplicable change"
         if change.op == "clear" and change.id not in known:
@@ -431,10 +463,12 @@ def supported_changes(
         return None
 
     for change in proposal.changes:
-        if invalid(change):
+        if reason := invalid(change):
             if change.id == "beneficiary":
                 raise ValueError("invalid beneficiary")
             rejected.append(change)
+            if reason == NOT_COLLECTED:
+                silent.add(change.id)
         elif change.op in {"set", "clear"} and any(
             item.id == change.id and item.source == "verified"
             and (change.op == "clear" or item.value != change.value)
@@ -444,10 +478,12 @@ def supported_changes(
             conflicts.append(change.id)
         else:
             changes.append(change)
-    if any(c.id == "student_age" for c in rejected):
-        # The eligibility derived from an age that did not stand does not stand either.
-        rejected += [c for c in changes if c.id == "age_eligible"]
-        changes = [c for c in changes if c.id != "age_eligible"]
+    if any(c.id == "student_age" and c.id not in silent for c in rejected):
+        # A positive eligibility derived from an age that did not stand does not stand either. An age
+        # that left only because the policy does not collect it affects nothing, and a negative
+        # eligibility is an impediment that keeps its own checks.
+        rejected += [c for c in changes if c.id == "age_eligible" and c.value is True]
+        changes = [c for c in changes if not (c.id == "age_eligible" and c.value is True)]
     order = [field.id for field in q.ordered_fields]
     return changes, sorted(conflicts, key=order.index), rejected
 
