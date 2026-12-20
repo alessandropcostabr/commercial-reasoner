@@ -306,6 +306,11 @@ segurar o turno. Falha ou "não trata" mantêm a primeira extração. Não dispa
 para resposta curta ou hesitante ("Sim", "Talvez"), fala só com pergunta ou item
 já tratado, e itens de idade só podem ser recusados por ela, nunca respondidos.
 
+Fala que só declara querer avançar (sem "?", um único `intent=advance` aprovado
+pela conferência com citação literal curta, resto da fala de até duas palavras,
+sem negação, condição ou contraste) é `discovery` mesmo que a extração a tenha
+rotulado `factual`. Nenhum veredito da conferência é alterado.
+
 ## 4. Decisão em cada turno
 
 1. Priorizar pedido humano. Seguir o contrato vigente para matrícula direta,

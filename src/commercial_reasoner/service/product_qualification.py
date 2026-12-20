@@ -407,6 +407,34 @@ def pending_targets(q: Qualification, message: str, said: set[str]) -> list[str]
     return [item for item in ([q.focus] if q.focus else q.asked) if item not in closed]
 
 
+# ponytail: function words that turn a declared advance into a negation, a condition or a contrast. A
+# closed class of the language, not a list of phrases; any of them keeps the model's label as it is.
+_NOT_A_PLAIN_DECLARATION = frozenset({
+    "nao", "nem", "nunca", "jamais", "se", "caso", "talvez", "depois", "mas", "porem", "ainda", "quando",
+    "sera", "senao",
+})
+
+
+def declares_only_advance(message: str, changes, facts, clear) -> bool:
+    """The message only declares that the person wants to move on: nothing else was extracted or asked.
+
+    A narrow structural reading used to settle the `factual` label of the extractor (it oscillates between
+    `factual` and `discovery` for the same words): no question mark, the one approved item is
+    `intent=advance` with a literal short quote, and what is left of the message besides that quote is at
+    most two words, none of them a negation, condition or contrast. A direct request has more words than
+    that; anything not clearly in this shape keeps the label as it came.
+    """
+    if "?" in message or facts or clear or len(changes) != 1:
+        return False
+    change = changes[0]
+    if (change.id, change.op, change.value) != ("intent", "set", "advance") or change.quote not in message:
+        return False
+    words = lambda text: re.findall(r"[a-z0-9]+", _plain(text))  # noqa: E731
+    rest = message.replace(change.quote, " ", 1)
+    return (len(words(change.quote)) <= 4 and len(words(rest)) <= 2
+            and not _NOT_A_PLAIN_DECLARATION.intersection(words(message)))
+
+
 def corrects_current(q: Qualification, facts, field: str, value) -> bool:
     """The item would have replaced a value already in force (known data or a recorded fact)."""
     current = [i.value for i in q.known if i.id == field] + [f.value for f in facts if f.kind == field]
