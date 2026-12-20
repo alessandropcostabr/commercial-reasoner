@@ -1201,7 +1201,7 @@ def _log_provider_call(
         _count(_dig(body, "usage", "prompt_tokens_details", "cached_tokens")),
         _count(_dig(body, "usage", "completion_tokens")),
         _count(_dig(body, "usage", "completion_tokens_details", "reasoning_tokens")),
-        # Só alguns provedores (ex.: OpenRouter) informam a escrita de cache; os demais ficam None.
+        # Só alguns modelos/provedores informam a escrita de cache; nos demais fica None.
         _count(_dig(body, "usage", "prompt_tokens_details", "cache_write_tokens")),
         (perf_counter() - started) * 1000,
     )

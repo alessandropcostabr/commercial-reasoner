@@ -2,7 +2,7 @@
 
 ## Em revisão
 
-- Telemetria: a linha `llm_call` ganha `cache_write_tokens`, lido de `usage.prompt_tokens_details.cache_write_tokens` quando o provedor informa (ex.: OpenRouter). Ausente ou inválido fica `None`, nunca zero. Só contagem, sem conteúdo.
+- Telemetria: a linha `llm_call` ganha `cache_write_tokens`, lido de `usage.prompt_tokens_details.cache_write_tokens` quando o modelo/provedor informa (alguns informam, outros não). Ausente ou inválido fica `None`, nunca zero. Só contagem, sem conteúdo.
 - Teste: jornada sintética de dez turnos (sete sem a fonte de duração, três com a fonte 9001) em `tests/fixtures/journey-ten-turns.json` e `tests/service/test_ten_turn_journey.py`, sem LLM real. Texto, estado, citação e pendência são verificados por funções separadas, cada uma com teste de que reprova sozinha.
 - A guarda de frase de checagem ("Preciso confirmar se a turma de quarta à noite...") só deixa
   passar a turma cujo dia, período, relógio e código (quando citado) vêm da mesma opção de uma
