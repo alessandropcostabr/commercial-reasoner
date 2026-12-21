@@ -36,6 +36,7 @@ from .contract import (
 from .product_qualification import (
     AFFIRMATIVE, AGE_FIELDS, HEDGED, STATE_FIELDS, QualificationUpdate, bare_reply, decide,
     misattributed, project, qualification_question, supported_changes,
+    _same_value, corrects_current, refusal_holds,
     verified_conflict_notice,
 )
 from .qualification import (
@@ -582,7 +583,48 @@ def _state_fields(req, changed, cleared, outcome, gen, pending_topic) -> dict:
     }
 
 
+_CLARIFY_TEXT = "Só para esclarecer: o curso é para você ou para outra pessoa?"
+_PAUSE_TEXT = "Entendi. Se surgir alguma dúvida, é só perguntar."
 _QUALIFIED_HOLD = "Não tenho informação segura para responder a esse ponto agora."
+_OFFER_INVITE = "Gostaria de conversar sobre o próximo passo?"
+
+# ponytail: fixed and conservative. Only an offer to tell the prices as the whole last sentence of the
+# bot's last item; any other shape (another subject, a condition, two offers) is not recognized and the
+# reply stays as it was. Widen it when a real transcript shows a missed phrasing.
+_PRICE_WORD = r"(?:os |as |o |a )?(?:valor(?:es)?|preco(?:s)?|investimento)(?: do curso)?"
+_PRICE_INVITE = re.compile(
+    r"^(?:se (?:quiser|preferir)[, ]+)?(?:eu )?posso (?:te |lhe )?(?:informar|enviar|passar|mostrar|apresentar) "
+    + _PRICE_WORD + r"$"
+    r"|^(?:voce )?quer que eu (?:te )?(?:informe|envie|passe|mostre|apresente) " + _PRICE_WORD + r"$"
+    r"|^(?:voce )?(?:quer|gostaria de|deseja) (?:saber|receber|ver) " + _PRICE_WORD + r"$"
+)
+_NOT_AFFIRMATIVE_ANSWER = frozenset({"nao", "n"})
+
+
+def invites_price(text: str) -> bool:
+    """The text ends by offering to inform the prices, and that is its only question."""
+    parts = [x.strip(" ,") for x in re.findall(r"[^.!?]+[.!?]*", _plain(text)) if x.strip(" ,.!?")]
+    if not parts or any("?" in earlier for earlier in parts[:-1]):
+        return False  # another question came before: a yes could be answering that one
+    return bool(_PRICE_INVITE.match(" ".join(parts[-1].strip(" .!?,").split())))
+
+
+def _upfront(req) -> list:
+    return [p for p in req.grounded_facts.prices if p.modality.strip().lower() == "upfront"]
+
+
+def _price_text(req) -> str | None:
+    """Fixed text with the published upfront price(s), or None when it cannot be stated safely.
+
+    A description may carry a restriction (who the price is for, what it covers) that a fixed sentence
+    would drop, so a described price is never put in the fixed text: the drafts or the hold remain.
+    """
+    prices = _upfront(req)
+    if not prices or any((p.description or "").strip() for p in prices):
+        return None
+    money = [f"R$ {p.value:,.2f}".replace(",", "_").replace(".", ",").replace("_", ".") for p in prices]
+    return f"O valor à vista do curso é {' ou '.join(money)}." if len(money) == 1 else (
+        f"Os valores à vista do curso são {', '.join(money[:-1])} e {money[-1]}.")
 
 
 def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
@@ -631,7 +673,7 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
 
     proposed = extract(req) if extract else []
     proposal = req._qualification_proposal
-    blocked = proposal is None
+    blocked = hard_block = proposal is None
     if proposal is not None:
         old_beneficiary = p.confirmed.get("beneficiary")
         proposed_beneficiary = next((c.value for c in proposal.changes
@@ -644,9 +686,12 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
                 **q.identity(), changes=[], phase=q.ordered_fields[0].phase,
                 action="clarify", target="beneficiary",
             )
-            return finish("Só para esclarecer: o curso é para você ou para outra pessoa?", plan)
+            return finish(_CLARIFY_TEXT, plan)
         try:
-            changes, conflicts = supported_changes(q, proposal, req.message, original_facts)
+            changes, conflicts, rejected = supported_changes(q, proposal, req.message, original_facts)
+            # A refused item leaves alone, but the turn must not invite on an outdated value or insist
+            # on a field the person may have refused.
+            insist = any(refusal_holds(q, original_facts, c.id, c.value, c.op) for c in rejected)
             beneficiary = proposed_beneficiary
             applicable = {f.id for f in q.fields if f.applies(beneficiary) is True}
             verified = [
@@ -657,20 +702,30 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
                 and not misattributed(f.kind, f.evidence.quote, beneficiary)
                 and (f.kind not in STATE_FIELDS or f.kind in applicable)
             ]
-            clear = list(proposal.clear)
             # Annex C: only an explicit retraction in the current message removes a choice.
             retracted = retracts_choice(req.message)
-            if "class_choice" in clear and not retracted:
-                raise ValueError("choice clear requires an explicit retraction")
+            insist = insist or any(
+                corrects_current(q, original_facts, f["kind"], f.get("value")) for f in proposed
+                if isinstance(f, dict) and isinstance(f.get("kind"), str)
+                and not any(v.kind == f["kind"] and _same_value(v.value, f.get("value")) for v in verified))
+            clear = []
+            for kind in proposal.clear:
+                if kind in {f.kind for f in verified}:
+                    continue  # redundant: saving the new value already replaces the old one
+                if ((kind == "class_choice" and not retracted) or kind not in {f.kind for f in original_facts}
+                        or (kind in STATE_FIELDS and kind not in applicable)):
+                    insist = True  # an invalid clear leaves alone, the rest of the turn stays
+                    continue
+                clear.append(kind)
             if (retracted and "class_choice" not in clear
                     and any(f.kind == "class_choice" for f in original_facts)
                     and not any(f.kind == "class_choice" for f in verified)):
                 clear.append("class_choice")
-            if (any(kind not in {f.kind for f in original_facts} for kind in clear)
-                    or any(kind in STATE_FIELDS and kind not in applicable for kind in clear)
-                    or set(clear).intersection(f.kind for f in verified)
-                    or {c.id for c in changes}.intersection(f.kind for f in verified)):
-                raise ValueError("conflicting or inapplicable state operation")
+            clashes = {c.id for c in changes}.intersection(f.kind for f in verified)
+            if clashes:  # same id in both slots: nothing of it enters, and the turn does not go on as if it did
+                insist = True
+                changes = [c for c in changes if c.id not in clashes]
+                verified = [f for f in verified if f.kind not in clashes]
             remaining = [
                 f for f in req._state_facts if f.kind not in clear
                 and (f.kind not in STATE_FIELDS or f.kind in applicable)
@@ -691,17 +746,28 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
             req._state_facts = [f for f in original_facts if f.source == "customer"]
             p = project(q, req._state_facts)
             return finish(_QUALIFIED_HOLD, decide(q, p, blocked=True))
-        blocked = proposal.kind in {"blocked", "inconclusive"} or bool(conflicts) or any(
+        # What the extractor's own doubt ("inconclusive") must not hide: a real conflict, a refused
+        # correction or an objection still block, even when a bare yes accepts a price invitation.
+        hard_block = proposal.kind == "blocked" or bool(conflicts) or insist or any(
             f.kind == "objection" for f in changed
         )
+        blocked = hard_block or proposal.kind == "inconclusive"
 
     kind = proposal.kind if proposal else "blocked"
     reply = bare_reply(req.message)
+    price_invite = False
     if reply in AFFIRMATIVE | HEDGED:
         # No affirmative signal may complete a field or authorize a sale. A hedge
         # authorizes nothing; an affirmation only answers the adjacent invitation.
-        blocked = (blocked or reply in HEDGED or p.focus is not None
-                   or not req.history or req.history[-1].role != "bot")
+        # The clarification and the pause text leave no focus; a yes/no answers neither of them.
+        adjacent = bool(req.history) and req.history[-1].role == "bot"
+        # A bare yes right after a proven invitation to inform the prices accepts that one thing: the
+        # extractor's "inconclusive" does not block it, anything else that blocks still does.
+        price_invite = (adjacent and reply in AFFIRMATIVE - _NOT_AFFIRMATIVE_ANSWER and not hard_block
+                        and p.focus is None and invites_price(req.history[-1].text)
+                        and bool(_upfront(req)))
+        blocked = ((blocked and not price_invite) or reply in HEDGED or p.focus is not None or not adjacent
+                   or bare_reply(req.history[-1].text) in {bare_reply(_CLARIFY_TEXT), bare_reply(_PAUSE_TEXT)})
         kind = "factual"
     priority = ("schedule_preference" if kind == "recommendation" else
                 next((f.id for f in q.fields if f.id in AGE_FIELDS), None)
@@ -714,9 +780,13 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
                   priority=priority)
     if plan.action == "ask" and plan.target in AGE_FIELDS and (not proposal or not proposal.age_rule):
         plan = decide(q, p, blocked=True)
+    if price_invite and plan.action == "pause":
+        # Pausing the questions does not refuse a price the customer just accepted.
+        plan = QualificationUpdate(**q.identity(), changes=[], phase=plan.phase, action="answer", target=None)
     if own_choice := choice_reply(req):
         # Annex C: a statement about the contact's own decision needs no offer source.
         return finish(own_choice, decide(q, p, blocked=blocked, factual=True))
+    req._price_invite = price_invite and plan.action == "answer"
     req._qualification_profile = {
         "confirmed": p.confirmed, "missing": p.missing, "unresolved": p.unresolved,
         "asked": p.asked, "declined": p.declined, "focus": p.focus, "fit": p.fit,
@@ -727,12 +797,33 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
         _COURSE_DURATION.fullmatch(_flat(req.message).rstrip("?.! ")))
     missing_duration = duration_question and not _possible_duration(req)
     vetoes = 0
+    # A real pending or source conflict, or a drafted text the reviewer vetoed, in any attempt:
+    # no catalog-only fallback (a rejected draft stays a hold).
+    spoiled = real_spoil = False
+    # The customer only declared something: asked nothing, so nothing is left unanswered if a step is
+    # carried by the engine's own sentence.
+    quiet = proposal is not None and proposal.kind == "discovery" and "?" not in req.message and verify is not None
+    # A hold that blocks nothing (no refusal, conflict or impediment): there is just nothing to ask or offer.
+    natural_hold = plan.action == "hold" and not blocked and p.fit != "fail"
     for attempt in range(2):
         req._attempt = attempt + 1
         req._qualification_plan = plan
         gen = generate(req) if verify is not None else GeneratedTurn(response_text="")
         outcome = gen.get("outcome", Outcome.CONTINUE)
+        if (outcome == Outcome.ESCALATE and gen.get("failed") and quiet
+                and (plan.action in {"ask", "offer", "pause"} or natural_hold)):
+            # A broken generation (error, invalid JSON) says nothing. Where the engine has its own sentence
+            # the customer is not handed off for it: it is the same as an empty draft.
+            outcome = Outcome.CONTINUE
+            gen = GeneratedTurn({k: v for k, v in gen.items() if k != "failed"} | {
+                "outcome": outcome, "response_text": ""})
         topic = gen.get("pending_topic")
+        if (topic and outcome != Outcome.ESCALATE and proposal is not None
+                and proposal.kind == "discovery" and "?" not in req.message):
+            # A general opening without a pointed question has nothing unsourced to record: a topic the
+            # customer did not ask (or the greeting itself) must not turn the planned step into a hold.
+            topic = None
+            gen = GeneratedTurn({k: v for k, v in gen.items() if k != "pending_topic"})
         draft = gen["response_text"].strip()
         req._cited_items, conflict = _knowledge_refs(req, gen)
         if conflict:
@@ -747,6 +838,8 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
             else:
                 return finish("Entendi seu pedido.", decide(q, p, outcome="escalate"),
                               Outcome.ESCALATE, gen, topic)
+        spoiled = spoiled or bool(topic or conflict)
+        real_spoil = real_spoil or bool(topic or conflict)
         if topic or conflict:
             outcome = Outcome.CONTINUE
             final_plan = decide(q, p, blocked=True)
@@ -766,11 +859,12 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
             req._retry_reason = "unsupported"
             continue
         draft = _without_forward_promise(draft, _V1_PROMISE)
+        drafted = bool(draft)
         if final_plan.action == "ask":
             draft = " ".join(filter(None, (draft, qualification_question(
                 final_plan.target, p.confirmed.get("beneficiary")))))
         elif final_plan.action == "offer":
-            draft = " ".join(filter(None, (draft, "Gostaria de conversar sobre o próximo passo?")))
+            draft = " ".join(filter(None, (draft, _OFFER_INVITE)))
         if check_response(draft, canonical).decision == "block":
             return finish("Entendi seu pedido.", decide(q, p, outcome="escalate"), Outcome.ESCALATE)
         if topic:
@@ -782,6 +876,7 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
         if draft and len(draft) <= 4000 and verify is not None:
             review = verify(req, draft)
             vetoes += review is not None and not review.supported
+            spoiled = spoiled or (drafted and not (review is not None and review.supported))
             if review is not None and review.supported:
                 return finish(" ".join(filter(None, (draft, notice if topic else ""))),
                               final_plan, outcome, gen, topic)
@@ -791,4 +886,22 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
         return finish(_QUALIFIED_HOLD, decide(q, p, outcome="close"), Outcome.CLOSE)
     if vetoes == 2 and missing_duration and not req.knowledge:
         return finish(_DURATION_NOTICE, decide(q, p, blocked=True), topic=req.message.strip())
+    # Every step with a sentence of the engine's own converges here when no draft is publishable (vetoed,
+    # empty, over the limit, no review or a broken generation): the drafts never go out and the sentence
+    # states nothing about the offer. A customer question left unanswered, a real pending or a conflict
+    # never gets it: the honest notice below stays right.
+    quiet = quiet and not real_spoil
+    if req._price_invite and not real_spoil and verify is not None:
+        # The accepted invitation: no approved draft, so the published price in a fixed text (same gate).
+        text = _price_text(req)
+        if text and check_response(text, canonical).decision != "block":
+            return finish(text, plan)
+    if plan.action == "ask" and verify is not None and (not spoiled or quiet):
+        # No draft survived, but the plan is to ask: the catalog question states nothing about the offer.
+        return finish(qualification_question(plan.target, p.confirmed.get("beneficiary")), plan)
+    if plan.action == "offer" and quiet:
+        return finish(_OFFER_INVITE, plan)
+    if (plan.action == "pause" or natural_hold) and quiet:
+        # The customer asked nothing and no draft survived: a fixed courtesy, not "no safe information".
+        return finish(_PAUSE_TEXT, plan)
     return finish(_QUALIFIED_HOLD, decide(q, p, blocked=True))

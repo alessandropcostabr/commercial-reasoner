@@ -283,6 +283,34 @@ garante a sequência antes de filtrar, omitir ou cortar falas. Sem prova,
 excluir o contexto que criaria falsa adjacência. Não buscar o último bot
 ignorando mensagens intermediárias. O convite informativo não é `ask`.
 
+Convite reconhecido por regra fixa: oferta de informar, enviar ou receber os
+valores, preço ou investimento, como última frase do último item do bot e sem
+outra pergunta antes. Um “sim” isolado depois dele, sem foco aberto e sem
+outro impedimento, responde com os valores publicados (`answer`), mesmo que a
+extração diga `inconclusive`: o gerador recebe a instrução e, sem rascunho
+aprovado, sai um texto fixo com os preços à vista de `grounded_facts`. Sem
+preço à vista publicado, o convite não é reconhecido e o turno fica em `hold`.
+Nunca grava intenção, pagador ou turma.
+
+Sem rascunho publicável (vetado, vazio, sem revisão ou geração quebrada), o
+passo que tem frase própria do motor (`ask`, `offer`, `pause`, convite de preço
+e `hold` que não bloqueia nada) entrega só essa frase quando a fala apenas
+declarou algo, sem "?", sem pendência real nem conflito. Pergunta sem resposta,
+`hold` que bloqueia algo e encaminhamento deliberado seguem como antes.
+
+Quando há item perguntado ainda sem resposta e a primeira extração não diz nada
+sobre ele, uma segunda extração dirigida olha só esse item e a mesma fala
+(responde, recusa ou não trata). O resultado passa pelas mesmas validações de
+citação literal e pela conferência independente; reprovado, sai sem efeito e sem
+segurar o turno. Falha ou "não trata" mantêm a primeira extração. Não dispara
+para resposta curta ou hesitante ("Sim", "Talvez"), fala só com pergunta ou item
+já tratado, e itens de idade só podem ser recusados por ela, nunca respondidos.
+
+Fala que só declara querer avançar (sem "?", um único `intent=advance` aprovado
+pela conferência com citação literal curta, resto da fala de até duas palavras,
+sem negação, condição ou contraste) é `discovery` mesmo que a extração a tenha
+rotulado `factual`. Nenhum veredito da conferência é alterado.
+
 ## 4. Decisão em cada turno
 
 1. Priorizar pedido humano. Seguir o contrato vigente para matrícula direta,
@@ -314,7 +342,11 @@ ignorando mensagens intermediárias. O convite informativo não é `ask`.
    pertencer a outra SDR. Uma resposta sem pergunta é válida.
 6. Validar o texto final depois de revisão, preservando controles financeiros,
    citações e pendências. Proposta rejeitada não marca pergunta enviada.
-   Manter os dados independentes que o cliente declarou. Se a extensão
+   Manter os dados independentes que o cliente declarou: cada item da
+   extração é validado sozinho e o item inválido sai sem derrubar os demais
+   (um `decline`, `reopen` ou `clear` inválido mantém os outros itens, mas o
+   turno fica em `hold`). Só beneficiário inválido ou duplicado, resposta
+   ilegível e estouro de limite recusam a fala inteira. Se a extensão
    não puder ser calculada, devolver `action=hold`, sem alterações incertas
    ou pergunta, na primeira SDR se a fase for indeterminável. Se a saída
    exceder o orçamento, devolver `changes: []` e `state_update` vazio,
