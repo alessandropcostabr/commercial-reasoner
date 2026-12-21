@@ -43,7 +43,7 @@ from .bant import _plain
 from .contract import CommitmentCategory, Outcome, ReasonRequest, Technique
 from .product_qualification import (
     AGE_FIELDS, STATE_FIELDS, Change, TurnProposal, _same_value, declares_only_advance, literal_quote,
-    pending_targets, refusal_holds,
+    pending_targets, phase_items, refusal_holds,
 )
 from .qualification import goal_asked_in, has_declared_goal, mentions_schedule
 from .reasoning import GeneratedTurn, ReplyReview, log_reason_decision
@@ -672,7 +672,9 @@ _QUALIFICATION_EXTRACTION = (
     "resposta inconclusiva dirigida ao foco: inconclusive. Pesquisa declarada deve "
     "registrar intent=research, não advance. Abertura geral (\"quero saber do curso\", "
     "\"quero informações\") não declara intent: research exige dizer que está só pesquisando ou "
-    "comparando; considering, que está pensando ou avaliando; advance, que quer avançar."
+    "comparando; considering, que está pensando ou avaliando; advance, que quer avançar. "
+    "phase_items lista os itens da fase atual ainda sem valor: registre também qualquer um destes que "
+    "o cliente declarar na mensagem atual sem ter sido perguntado, com as mesmas regras e a mesma citação literal."
 )
 
 
@@ -911,7 +913,7 @@ def _llm_extract_qualification(req: ReasonRequest) -> list[dict]:
             {"role": "user", "content": json.dumps(value, ensure_ascii=False)},
         ], temperature=0, max_tokens=tokens, time_limit=REVIEW_TIMEOUT_SECONDS, role=role))
 
-    raw = ask(_QUALIFICATION_EXTRACTION, data, 1400)
+    raw = ask(_QUALIFICATION_EXTRACTION, {**data, "phase_items": phase_items(req.qualification)}, 1400)
     keys = ("facts", "changes", "clear", "kind", "age_rule")
     parsed = _extract_json(raw) if raw else None
     if not parsed or not set(keys) <= set(parsed):
