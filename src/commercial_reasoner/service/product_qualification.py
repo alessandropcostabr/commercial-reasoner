@@ -409,13 +409,15 @@ def _same_value(a, b) -> bool:
     return str(a).strip().casefold() == str(b).strip().casefold()
 
 
-def phase_items(q: Qualification) -> list[str]:
+def phase_items(q: Qualification, facts=()) -> list[str]:
     """Fields of the current phase still without value that may apply, in policy order.
 
     Read-only hint for the first extraction (issue #68): the customer may declare any of them unasked.
+    `facts` are the commercial-state facts, so the phase matches the one `project` derives elsewhere.
     """
-    projection = project(q)
-    known, declined = {k.id for k in q.known}, set(q.declined)
+    projection = project(q, facts)
+    known = {k.id for k in q.known} | {f.kind for f in facts if f.source == "customer"}
+    declined = set(q.declined)
     beneficiary = next((k.value for k in q.known if k.id == "beneficiary"), None)
     return [f.id for f in q.ordered_fields
             if f.phase == projection.phase and f.id not in known | declined and f.applies(beneficiary) is not False]

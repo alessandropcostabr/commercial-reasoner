@@ -3,6 +3,7 @@
 Sem chamada paga: provedor de dublê. Nada do contrato muda: mesmas chaves de saída, mesma extração dirigida.
 """
 import json
+from types import SimpleNamespace
 
 from test_empty_draft_and_refusal import (
     DECLINE, NO_CONFLICT, NO_OFF_TOPIC, RAW_DURATION, REFUSAL_MESSAGE, SUPPORTED, _age_turn, _kinds, _turn,
@@ -35,6 +36,13 @@ def test_phase_items_are_the_current_phase_fields_still_without_value():
         "beneficiary", "contact_name", "student_name", "goal", "experience", "schedule_preference", "intent"]
 
 
+def test_phase_items_skip_fields_already_confirmed_in_the_commercial_state():
+    goal = SimpleNamespace(kind="goal", value="consertar motos", source="customer")
+    inferred = SimpleNamespace(kind="experience", value="nenhuma", source="engine_inference")
+    items = phase_items(ReasonRequest.model_validate(_one_phase()).qualification, [goal, inferred])
+    assert "goal" not in items and "experience" in items
+
+
 I24_EXTRACT = json.dumps({
     "facts": [{"kind": "goal", "value": "consertar motos", "source": "customer", "quote": "quer consertar motos"}],
     "changes": [{"id": "beneficiary", "op": "set", "value": "other", "quote": "É para minha filha"}],
@@ -60,7 +68,7 @@ def test_first_extraction_prompt_lists_the_phase_items_and_the_instruction():
         llm._provider_request = original
     system, user = " ".join(seen[0][0]["content"].split()), json.loads(seen[0][1]["content"])
     assert len(seen) == 1 and INSTRUCTION in system and "phase_items" in system
-    assert user["phase_items"] == phase_items(req.qualification) and "goal" in user["phase_items"]
+    assert user["phase_items"] == phase_items(req.qualification, req.commercial_state.facts) and "goal" in user["phase_items"]
 
 
 def test_an_unasked_goal_from_the_first_extraction_is_recorded_and_the_output_keeps_its_shape(monkeypatch):

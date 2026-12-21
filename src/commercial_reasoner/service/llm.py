@@ -913,7 +913,7 @@ def _llm_extract_qualification(req: ReasonRequest) -> list[dict]:
             {"role": "user", "content": json.dumps(value, ensure_ascii=False)},
         ], temperature=0, max_tokens=tokens, time_limit=REVIEW_TIMEOUT_SECONDS, role=role))
 
-    raw = ask(_QUALIFICATION_EXTRACTION, {**data, "phase_items": phase_items(req.qualification)}, 1400)
+    raw = ask(_QUALIFICATION_EXTRACTION, {**data, "phase_items": phase_items(req.qualification, req.commercial_state.facts)}, 1400)
     keys = ("facts", "changes", "clear", "kind", "age_rule")
     parsed = _extract_json(raw) if raw else None
     if not parsed or not set(keys) <= set(parsed):
