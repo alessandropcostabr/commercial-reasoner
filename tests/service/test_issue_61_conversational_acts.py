@@ -1,11 +1,12 @@
 """Issue #61 at cdf57a5: what the engine does today with each conversational act (no provider calls).
 
-Characterization only: the extractor, the generator and the reviewer are deterministic doubles, so each test
-pins one code path, never what the real model would answer. The `xfail(strict=True)` tests are the invariants
-of the proposed errata (API_QUALIFICATION_V1.md, section 6) that hold whatever the maintainer decides; they
-flip when phase 2 lands. Fictional data only; the 2026-12-22 journey is a sanitized paraphrase.
+Characterization: the extractor, the generator and the reviewer are deterministic doubles, so each test pins
+one code path, never what the real model would answer. The `xfail(strict=True)` tests are rules of the errata
+decided by the maintainer (API_QUALIFICATION_V1.md, section 6, cases C61-xx) that the current code still breaks;
+they flip in the separate code PR. Fictional data only; the 2026-12-22 journey is a sanitized paraphrase.
 """
 import json
+import logging
 
 import pytest
 from test_product_qualification import _scripted, full, payload
@@ -108,7 +109,7 @@ def test_i_bare_yes_right_after_the_fixed_pause_text_is_always_hold(kind):
     assert _turn(_paused_journey("Sim", last_bot=PAUSE), kind, supported=False)[:2] == ("hold", NO_SAFE_INFO)
 
 
-@pytest.mark.xfail(strict=True, reason="#61 errata C61-01: an acknowledgement is not an unanswered question")
+@pytest.mark.xfail(strict=True, reason="C61-01, I2: an acknowledgement is not an unanswered question")
 @pytest.mark.parametrize("kind", ["inconclusive", "factual", "blocked"])
 def test_i_errata_acknowledgement_never_gets_the_no_safe_information_text(kind):
     assert _turn(_paused_journey("Isso"), kind, supported=False)[1] != NO_SAFE_INFO
@@ -131,7 +132,7 @@ def test_ii_repeating_advance_after_the_invitation_repeats_the_same_invitation()
     assert _turn(data, "discovery", supported=False)[:2] == ("offer", INVITE)
 
 
-@pytest.mark.xfail(strict=True, reason="#61 errata C61-08: a yes to the engine's own invitation never dead-ends")
+@pytest.mark.xfail(strict=True, reason="C61-15, I2: a yes to the old vague invitation is ambiguity, never the no-safe-information text")
 @pytest.mark.parametrize("kind", ["inconclusive", "discovery"])
 def test_ii_errata_yes_to_the_engine_invitation_never_gets_the_no_safe_information_text(kind):
     data = full("Sim", intent="advance", history=[{"role": "bot", "text": INVITE}])
@@ -167,3 +168,72 @@ def test_iii_controls_name_present_offers_and_a_declined_name_pauses_even_with_a
 def test_iii_with_the_focus_still_open_the_advance_is_an_answer_and_dead_ends_without_a_draft():
     data = _name_asked_unanswered("Gostei. Quero avançar.", focus="contact_name")
     assert _turn(data, "discovery", changes=ADVANCE, supported=False)[:2] == ("hold", NO_SAFE_INFO)
+
+
+@pytest.mark.xfail(strict=True, reason="C61-09, D1: the only invitation names the handoff to the team")
+def test_ii_errata_the_vague_next_step_invitation_is_never_emitted():
+    data = full("Gostei. Quero avançar.", intent="research")
+    assert INVITE not in _turn(data, "discovery", changes=ADVANCE, supported=False)[1]
+
+
+@pytest.mark.xfail(strict=True, reason="C61-16/17/20, D3 and D5: advance with a record gap is a handoff")
+@pytest.mark.parametrize("focus,declined", [(None, False), (None, True), ("contact_name", False)])
+def test_iii_errata_advance_with_an_asked_or_declined_gap_hands_off_with_the_partial_record(focus, declined):
+    data = _name_asked_unanswered("Gostei. Quero avançar.", focus=focus, declined=declined)
+    assert _turn(data, "discovery", changes=ADVANCE, supported=False)[0] == "handoff"
+
+
+# --- Decision 7 (I13): a bare confirmation is never evidence for a record field ---------------------------
+
+INTENT_QUESTION = "Você está pesquisando, considerando as opções ou quer avançar agora?"  # catalog question
+
+
+def _intent_asked(message):
+    data = full(message, intent=None, history=[{"role": "bot", "text": INTENT_QUESTION}])
+    data["qualification"].update(asked=["intent"], focus="intent")
+    return data
+
+
+@pytest.mark.parametrize("word", ["Isso", "Isso mesmo", "Exatamente", "Obrigado"])
+def test_7_a_bare_confirmation_is_accepted_today_as_evidence_of_advance_and_invites_in_the_same_turn(word):
+    # supported_changes only refuses AFFIRMATIVE/HEDGED quotes (product_qualification.py:521); the proof is the
+    # only other barrier, and the LATE literal barrier accepts "Isso".
+    action, _, changes, _ = _turn(_intent_asked(word), "discovery",
+                                  changes=[{"id": "intent", "op": "set", "value": "advance", "quote": word}])
+    assert changes == [{"id": "intent", "op": "set", "value": "advance", "quote": word}] and action == "offer"
+
+
+@pytest.mark.parametrize("word", ["Sim", "Certo"])
+def test_7_regression_affirmative_quotes_stay_refused(word):  # C61-25
+    _, _, changes, _ = _turn(_intent_asked(word), "discovery",
+                             changes=[{"id": "intent", "op": "set", "value": "advance", "quote": word}])
+    assert changes == []
+
+
+def test_7_same_evidence_through_the_real_extraction_and_proof_code(monkeypatch):
+    extract = json.dumps({"facts": [], "changes": [{"id": "intent", "op": "set", "value": "advance", "quote": "Isso"}],
+                          "clear": [], "kind": "discovery", "age_rule": False})
+    _scripted(monkeypatch, [extract, '{"rejected":[],"kind_ok":true}', _draft("Perfeito."),
+                            '{"supported":true,"asks_goal":false}'])
+    out = json.loads(serialize(reason(ReasonRequest.model_validate(_intent_asked("Isso")),
+                                      llm.llm_generate, llm.llm_verify, llm.llm_extract)))
+    assert out["qualification_update"]["changes"][0]["quote"] == "Isso"
+
+
+@pytest.mark.xfail(strict=True, reason="C61-24, I13: a bare confirmation never supports a record field")
+@pytest.mark.parametrize("word", ["Isso", "Isso mesmo", "Exatamente", "Obrigado"])
+def test_7_errata_a_bare_confirmation_never_enters_changes(word):
+    _, _, changes, _ = _turn(_intent_asked(word), "discovery",
+                             changes=[{"id": "intent", "op": "set", "value": "advance", "quote": word}])
+    assert changes == []
+
+
+# --- D10 (I14): the v1 decision is logged without content ------------------------------------------------
+
+@pytest.mark.xfail(strict=True, reason="C61-27, D10: label, plan and fallback reason are logged in v1")
+def test_10_errata_v1_logs_label_plan_and_fallback_without_content(caplog):
+    with caplog.at_level(logging.INFO, logger="uvicorn.error.commercial_reasoner"):
+        _turn(_paused_journey("Isso"), "inconclusive", supported=False)
+    lines = [r.getMessage() for r in caplog.records]
+    assert any("step=qualification" in line and "plan=hold" in line for line in lines)
+    assert not any("Isso" in line or "faculdade" in line for line in lines)

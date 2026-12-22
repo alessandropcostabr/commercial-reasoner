@@ -461,29 +461,31 @@ confirmação sem prova reprova a jornada, independentemente da cobertura.
 ## 6. Errata #61 • Ato conversacional e próxima ação
 
 22/12/2026 · [Issue #61](https://github.com/alessandropcostabr/commercial-reasoner/issues/61) ·
-**Proposta para revisão. Nada desta seção está implementado em `cdf57a5`.**
-Onde ela conflitar com as seções 1 a 5, valem as seções 1 a 5 até a
-aprovação desta errata e a entrega do código e dos testes dos dois lados.
+**Regras decididas pelo mantenedor (D1–D10 e decisão 7), ainda não implementadas
+em `cdf57a5`.** O código vem em PR separada, depois desta errata. Até lá
+continuam valendo as seções 1 a 5, e as regras desta seção as substituem só
+onde a contradizem.
 
 ### 6.1 Comportamento vigente (medido sem LLM real)
 
-Reprodução determinística em `tests/service/test_issue_61_conversational_acts.py`:
-extrator, gerador e revisor são dublês, e o restante do código roda de verdade.
-Um teste passa só pelo provedor falso (extração e geração reais). Os testes
-`xfail(strict=True)` são os invariantes abaixo que valem para qualquer decisão
-da seção 6.8.
+Reprodução determinística em `tests/service/test_issue_61_conversational_acts.py`.
+Extrator, gerador e revisor são dublês, e o restante do código roda de verdade.
+Dois testes passam só pelo provedor falso, com extração, conferência e geração
+reais. Os testes `xfail(strict=True)` são as regras abaixo que o código
+vigente ainda viola. Eles passam a valer na PR de código.
 
 | Ramo | Caminho provado em `cdf57a5` | Hipótese, não provada |
 | --- | --- | --- |
-| (i) "Isso" após o resumo da pausa | "isso" não está em `AFFIRMATIVE`, então a regra de adjacência (`reasoning.py:759`) não roda e o rótulo do extrator decide. Com `inconclusive`, `blocked`, extração falha (plano `hold`) ou `factual` (plano `pause`), sem rascunho publicável (dois vetos, rascunho vazio ou com "?"), a saída é `reasoning.py:907`: `hold` + "Não tenho informação segura…". Com `discovery` esse texto é impossível: sai `pause` com a frase de cortesia. Depois da cortesia fixa, um "Sim" é sempre `hold` (`reasoning.py:769-770`). | Qual rótulo o extrator deu no turno 4 e por que os dois rascunhos não saíram. O caminho v1 não registra o rótulo nem o motivo do fallback. As linhas `llm_call` (papel e tentativa, sem conteúdo) e `reason_decision` do turno permitiriam separar parte das hipóteses. |
-| (ii) "Sim" ao convite vago | O convite fixo `_OFFER_INVITE` não nomeia ação. O "Sim" adjacente vira `kind=factual` (`reasoning.py:771`) e não é convite de preço. Com `inconclusive`, o plano é `hold`. Com `discovery`/`factual`, é `answer`. Com rascunho aprovado, sai texto livre do gerador, que não recebe nenhum passo definido. Sem rascunho, `hold` + "Não tenho informação segura…". Nada é gravado. Repetir "Quero avançar." repete o mesmo convite. | O que o gerador escreveria no `answer` (risco de inventar passo ou matrícula, só barrado pelo revisor e pela remoção de promessa). |
-| (iii) Avançar com obrigatório já perguntado | Com o nome em `asked` e sem foco, `eligible=()` (`product_qualification.py:351`), a fase não chega a `closer` (`:349`) e `discovery` sem candidato é `hold` (`:383-384`). Sem rascunho, sai a cortesia de pausa. Com `factual`/`inconclusive`, sai "Não tenho informação segura…". Com o nome recusado (`declined`), é `pause` mesmo com `intent=advance` (`:373`). Com o foco ainda aberto no nome, é `answer`, e sem rascunho o texto é "Não tenho informação segura…". A intenção é gravada nos três casos. | Frequência real de cada rótulo para "Gostei. Quero avançar." depois de `declares_only_advance`. |
+| (i) "Isso" após o resumo da pausa | "isso" não está em `AFFIRMATIVE`, então a regra de adjacência (`reasoning.py:759`) não roda e o rótulo do extrator decide. Com `inconclusive`, `blocked`, extração falha (plano `hold`) ou `factual` (plano `pause`), sem rascunho publicável (dois vetos, rascunho vazio ou com "?"), a saída é `reasoning.py:907`: `hold` + "Não tenho informação segura…". Com `discovery` esse texto é impossível: sai `pause` com a frase de cortesia. Depois da cortesia fixa, um "Sim" é sempre `hold` (`reasoning.py:769-770`). | Qual rótulo o extrator deu no turno 4 e por que os dois rascunhos não saíram. O caminho v1 não registra o rótulo nem o motivo do fallback (D10). |
+| (ii) "Sim" ao convite vago | `_OFFER_INVITE` não nomeia ação. O "Sim" adjacente vira `kind=factual` (`reasoning.py:771`) e não é convite de preço. Com `inconclusive`, o plano é `hold`. Com `discovery`/`factual`, é `answer`. Com rascunho aprovado, sai texto livre do gerador, sem passo definido. Sem rascunho, `hold` + "Não tenho informação segura…". Nada é gravado. Repetir "Quero avançar." repete o convite. | O que o gerador escreveria no `answer`. |
+| (iii) Avançar com obrigatório já perguntado | Nome em `asked`, sem foco: `eligible=()` (`product_qualification.py:351`), a fase não chega a `closer` (`:349`) e `discovery` sem candidato é `hold` (`:383-384`), com a cortesia de pausa ou "Não tenho informação segura…" conforme o rótulo. Nome em `declined`: `pause` mesmo com `intent=advance` (`:373`). Foco aberto no nome: `answer`, e sem rascunho "Não tenho informação segura…". A intenção é gravada nos três casos. | Frequência real de cada rótulo. |
+| Confirmação breve como evidência | `supported_changes` só recusa a citação breve quando `bare_reply` está em `AFFIRMATIVE`/`HEDGED` (`product_qualification.py:521`). Com a conferência aprovando, `intent=advance` citando "Isso", "Isso mesmo", "Exatamente" ou "Obrigado" entra em `changes`. Logo depois da pergunta de intenção do catálogo, com a ficha completa, o mesmo turno vira `offer`. "Sim" e "Certo" são recusados. A barreira literal do LATE aceita "Isso" (achado do LATE), então só o CR pode deixar de emitir essa evidência. | Frequência com que o extrator real propõe e a conferência real aprova esse item. |
 
-Os três ramos têm a mesma raiz. O motor não distingue o **ato** da fala (o
+Os quatro casos têm a mesma raiz. O motor não distingue o **ato** da fala (o
 que ela faz em relação à última mensagem entregue). O texto de falta de fonte
 é a saída genérica de qualquer turno sem rascunho publicável, inclusive
-quando o cliente não perguntou nada. E não existe uma ação concreta para o
-convite de `offer` nomear.
+quando o cliente não perguntou nada. E o `offer` não tinha ação concreta
+para nomear.
 
 ### 6.2 Camadas de interpretação
 
@@ -491,11 +493,11 @@ Sem novo enum de wire. As camadas são internas ao motor e só a decisão final
 usa o contrato vigente (`action`, `outcome`, `changes`, `state_update`,
 `pending`).
 
-| Camada | O que é | Onde vive hoje | Pode autorizar |
+| Camada | O que é | Onde vive | Pode autorizar |
 | --- | --- | --- | --- |
-| Ato conversacional | O que a fala faz em relação ao último item **entregue** (`history[-1]`, `role=bot`, mesma conversa): reconhecer, aceitar, negar, corrigir, perguntar, declarar | Implícito em `bare_reply`, `AFFIRMATIVE`, `invites_price` e no `kind` interno de `TurnProposal` | Só o que o item adjacente ofereceu de forma reconhecida |
+| Ato conversacional | O que a fala faz em relação ao último item **entregue** (`history[-1]`, `role=bot`, mesma conversa): reconhecer, aceitar, negar, corrigir, perguntar, declarar | Rótulo interno do extrator (`TurnProposal.kind`, que não é wire) combinado com a adjacência verificada em código | Só o que o item adjacente ofereceu de forma reconhecida |
 | Informação explícita | Valor declarado com citação literal da mensagem atual | `changes`, `state_update.set` | Preencher campo, nunca ação |
-| Hipótese contextual | Leitura plausível que orienta tom e próxima pergunta (ex.: "penso em fazer faculdade" → possível exploração antes da graduação) | Não existe. Proposta: só no texto, nunca em `changes`/`facts` | Nada |
+| Hipótese contextual | Leitura plausível que orienta tom e próxima pergunta (ex.: "penso em fazer faculdade" → possível exploração antes da graduação) | Só no texto, nunca em `changes`/`facts` | Nada |
 | Confiança e escopo | Beneficiário, produto, revisão, `scope`, conflito com `verified` | `Identity`, `clarify`, conflitos | Bloqueia |
 | Intenção | `intent` = `research`, `considering` ou `advance` | `known` | Libera convidar, nunca executar |
 | Ação autorizada | O passo que o motor pode propor ou que o integrador executa | `action` + `outcome` | Só o integrador executa e confirma |
@@ -504,70 +506,86 @@ A hipótese contextual segue a seção 3: não confirma dado, não vira fato nem
 consentimento. Quando tiver efeito em elegibilidade, preço, terceiro ou
 consentimento, pede confirmação específica.
 
+**Reconhecimento do ato (D9).** O ACK é reconhecido pelo sentido: um rótulo
+interno do extrator, `acknowledgement` (confirmação ou agradecimento que não
+declara dado nem pede nada), combinado com a adjacência verificada em código.
+`AFFIRMATIVE` e `HEDGED` não crescem e não se cria lista de palavras. Os dois
+continuam só com o papel atual (sim/não adjacente e hesitação). O rótulo sem
+adjacência é ambiguidade. A adjacência sem o rótulo segue o fluxo normal, com
+o invariante I2.
+
 ### 6.3 Matriz de atos × ações
 
 "Adjacente" quer dizer que o último item de `history` é do bot e é o texto
-entregue, como na seção 3. "Breve" é a fala inteira normalizada por
-`bare_reply` dentro de um conjunto fechado (proposta: o de `AFFIRMATIVE` mais
-"isso", "isso mesmo", "exatamente", "perfeito", "obrigado", "obrigada", "valeu").
-Fora do conjunto, a fala segue o fluxo normal, com o invariante I2.
+entregue, como na seção 3.
 
 | Ato | Condição | Escrita | `action` / `outcome` | Texto |
 | --- | --- | --- | --- | --- |
-| ACK de resumo ou pausa | Breve afirmativo, adjacente a um item do bot sem pergunta (resumo, cortesia de pausa, ACK), sem foco aberto | Nenhuma | `pause` se `intent=research`, senão `answer`; `continue` | Frase fixa de ACK do motor (D6), sem pergunta, convite, preço ou promessa, diferente do item anterior |
+| ACK de resumo ou pausa (D6) | Rótulo `acknowledgement` adjacente a item do bot sem pergunta (resumo, cortesia de pausa, ACK anterior), sem foco aberto | Nenhuma: `changes=[]`, `state_update` vazio | `pause` se `intent=research`, senão `answer`; `continue` | ACK curto, sem pergunta, convite, preço ou promessa. Referência (não fixada em código): "Perfeito! Se surgir alguma dúvida sobre o curso, estou à disposição." |
 | Aceite de informação | Breve afirmativo adjacente a convite informativo reconhecido (hoje só o de preço, seção 3) | Nenhuma | `answer`; `continue` | Só a informação oferecida, com fonte (regra vigente) |
-| Aceite de ação concreta | Breve afirmativo, ou declaração explícita de avanço, adjacente ao convite concreto do catálogo (6.4) | Nenhuma | `handoff`; `escalate` (se D1 = passagem) | Texto neutro de `escalate`. O integrador executa e confirma |
-| Negativa ou correção | "Não" breve depois de resumo; fala que corrige um dado | Breve: nenhuma. Correção com conteúdo: fluxo normal, com evidência e `clarify` | Breve: `hold`; `continue` | Breve: frase declarativa que abre espaço para corrigir, sem pergunta (D8) |
-| Recusa de convite | "Não" breve adjacente ao convite concreto | Nenhuma (`intent` não muda) | `answer` (ou `pause` se `research`); `continue` | Frase declarativa sem novo convite |
-| Ambiguidade | Breve sem adjacência, hesitação ("talvez", "acho que sim"), "sim" a item com outra pergunta ou com mais de uma | Nenhuma | `hold`; `continue` | Regra vigente da sondagem em foco. Sem foco, frase neutra, nunca o texto de falta de fonte (I2) |
+| Aceite da passagem (D2) | "Sim" adjacente ao convite de passagem entregue (6.4), ou declaração explícita de avanço adjacente a ele | Nenhuma | `handoff`; `escalate` | Texto neutro de `escalate`. O LATE executa e confirma com o próprio recibo (`transfer_id`) |
+| Negativa breve (D8) | "Não" breve adjacente a resumo | Nenhuma | `hold`; `continue` | Referência: "Tudo bem. Se algo do que eu disse não estiver certo, é só me contar." |
+| Correção com conteúdo | Fala que corrige um dado ("Não, é para minha filha") | Fluxo normal, com evidência e `clarify` | Regra vigente | Regra vigente |
+| Recusa da passagem (D8) | "Não" breve adjacente ao convite de passagem | Nenhuma (`intent` não muda) | `pause` se `research`, senão `answer`; `continue` | Referência: "Tudo bem, sem problema. Se quiser falar com a secretaria depois, é só me avisar." Sem novo convite |
+| Ambiguidade | Rótulo `acknowledgement` sem adjacência, hesitação, "sim" a item com outra pergunta ou com mais de uma, "sim" ao convite vago antigo ainda no histórico | Nenhuma | `hold`; `continue` | Regra vigente da sondagem em foco. Sem foco, frase neutra, nunca o texto de falta de fonte (I2) |
 | Pergunta real sem fonte | Fala com pergunta ou pedido sem fonte, inclusive "Isso. E quanto dura?" | Declarações do turno, como hoje | `hold`; `continue`; `pending.reason=missing_source` | Aviso honesto vigente, sem promessa de retorno |
 | Pedido humano ou matrícula direta | Regra vigente (seção 4, J3) | Como hoje | `handoff`; `escalate` | Como hoje |
 
-### 6.4 Convite só com etapa verificável
+As frases de referência do ACK, da negativa e da recusa orientam o gerador
+(e, quando houver, a Academia, 6.9). Não são constantes do motor. Sem
+rascunho publicável, sai a cortesia que o motor já tem para `pause` e para o
+`hold` natural. O convite de passagem é diferente: é texto do catálogo do
+motor, porque o "sim" seguinte só vale se a adjacência for verificável.
 
-Não emitir convite vago. "Gostaria de conversar sobre o próximo passo?" deixa
-de existir: todo convite de `offer` nomeia uma ação do catálogo abaixo,
-disponível no contrato e executável pelo integrador.
+### 6.4 Convite só para a passagem à equipe (D1)
+
+O convite vago "Gostaria de conversar sobre o próximo passo?" deixa de
+existir. A única ação concreta que um convite pode nomear é a passagem para a
+equipe ("falar com a secretaria"): `handoff` + `escalate`, executada pelo LATE
+com recibo próprio (`transfer_id`). Texto proposto para o catálogo, a revisar
+na PR: "Quer que eu passe seu atendimento para a secretaria?".
 
 | Ação | Existe hoje? | Pré-requisitos para o motor propor |
 | --- | --- | --- |
 | Informar com fonte (`answer`) | Sim | Fonte em `grounded_facts`, `knowledge` ou `playbook`; revisão |
 | Informar valores após convite reconhecido (`answer`) | Sim (seção 3) | Preço à vista publicado; adjacência; política de preço (#59) |
 | Perguntar item da ficha (`ask`) | Sim | Seção 4 |
-| Passagem à equipe (`handoff` + `escalate`) | Sim, hoje só por pedido explícito de humano ou matrícula | Proposta (D1): beneficiário conhecido, `intent=advance`, `fit≠fail`, sem `clarify`, conflito, objeção ou pendência no turno, sem recusa deste convite no histórico visível e requisitos da ação (6.5) atendidos |
+| Convidar à passagem (`offer`) e executá-la após o aceite (`handoff` + `escalate`) | Sim, hoje só por pedido explícito de humano ou matrícula | Requisitos de passagem atendidos (6.5), `intent=advance`, `fit≠fail`, sem `clarify`, conflito, objeção ou pendência no turno, sem recusa deste convite no histórico visível |
 | Inscrição, matrícula, reserva, agendamento, envio de link ou material, pagamento | **Não.** O contrato não transporta ação verificada (API_CONTRACT_LATE.md, seção 6) | Não propor nem prometer |
 
-Se D1 for recusada, o plano `offer` não leva convite. O turno em `closer`
-responde com uma frase declarativa que reconhece a intenção e diz a limitação,
-sem promessa de retorno (opção (c) da #61). O "sim" só aceita a ação nomeada
-no item adjacente. Ele nunca inscreve, reserva ou confirma a matrícula. A
-execução e o recibo são do integrador.
+O "sim" só aceita a passagem nomeada no item adjacente. Nunca inscreve,
+reserva ou confirma matrícula, e a engine nunca afirma que a passagem
+aconteceu.
 
-### 6.5 Avanço com lacuna obrigatória
+### 6.5 Obrigatório para a ficha × obrigatório para a passagem (D3, D5)
 
-Requisito **da ficha** (`required=true` na política) é diferente de requisito
-**da ação** (o que a ação concreta precisa para ser legítima).
-
-- A cobertura e a fase da seção 1 não mudam. Uma lacuna da ficha continua
-  visível ao operador.
-- Requisitos da passagem à equipe (proposta, D3): beneficiário definido,
-  `fit≠fail` e nenhum impedimento comprovado. Nome de tratamento, nome do
-  aluno, objetivo, experiência e pagador não bloqueiam a passagem. Eles seguem
-  como lacuna da ficha.
-- Com `intent=advance` e só lacunas que não são requisito da ação, todas em
-  `asked` ou `declined`: propor o convite concreto com a ficha parcial (D3).
-  Hoje isso exige `offer` fora de `closer`. A alternativa é `closer` com
-  lacunas não impeditivas. As duas mudam a regra 4 da seção 4 e precisam do
-  aceite do integrador (SDR-03).
-- Lacuna que é requisito da ação (campo etário com regra publicada,
-  `schedule_preference` obrigatório com `fit=unknown`), já perguntada e sem
-  resposta: no máximo uma retomada, com justificativa ("Para seguir, preciso
-  confirmar…"), pela pergunta do catálogo (D4). Campo em `declined` nunca é
-  retomado sem reabertura explícita. Sem retomada possível, convidar à
-  passagem (a equipe resolve) ou, se D1 for recusada, dizer a limitação.
-  Elegibilidade nunca é inferida.
-- Foco aberto e declaração de avanço: responder sem repetir a pergunta (regra
-  vigente). Sem rascunho, nunca o texto de falta de fonte (I2).
+- **Obrigatório para a ficha** é o `required=true` da política. Cobertura,
+  fase e projeção da seção 1 não mudam, e a lacuna continua visível ao
+  operador.
+- **Obrigatório para a passagem** é o mínimo para entregar o cliente à equipe
+  sem misturar escopo. É definido por produto. Nesta correção o padrão vale
+  para todos os produtos: `beneficiary` definido e nenhum impedimento
+  comprovado (`fit≠fail`). A forma configurável por produto, proposta como
+  chave opcional `fields[].handoff_required` (booleano, padrão `false`,
+  sempre `true` para `beneficiary`), é extensão do contrato. Depende do
+  aceite do LATE (SDR-03) e não entra nesta correção.
+- Ficha completa, `fit=pass` e `intent=advance`: `offer` com o convite de
+  passagem (`closer`, regra vigente).
+- **D3.** `intent=advance` com obrigatório da ficha faltando em `asked`
+  (com ou sem foco aberto), com os requisitos de passagem atendidos:
+  `handoff` + `escalate` no mesmo turno, com a ficha parcial. Sem convite
+  intermediário e sem repetir a pergunta. `escalate` usa a fase final
+  (seção 4), então nenhuma regra de fase muda.
+- **D5.** O mesmo vale com o campo em `declined`. O campo recusado nunca é
+  retomado nem citado como pendência ao cliente.
+- **D4 (adiada).** A retomada única de campo fica fora desta correção. A
+  regra vigente de não repetir pergunta continua.
+- Obrigatório da ficha nunca perguntado (fora de `asked` e `declined`): a
+  regra vigente continua (uma pergunta do catálogo). Fica a ponto de revisão:
+  com `advance`, perguntar antes ou passar direto.
+- Faltando requisito de passagem (beneficiário indefinido ou ambíguo):
+  `ask`/`clarify` do beneficiário (regra vigente). Com `fit=fail`: `hold`
+  sem convite (regra vigente). Elegibilidade nunca é inferida.
 
 ### 6.6 Invariantes
 
@@ -580,84 +598,96 @@ Requisito **da ficha** (`required=true` na política) é diferente de requisito
 - **I3** O ACK não muda fase, não abre foco, não pergunta, não convida, não
   cita valor (#59) e não promete.
 - **I4** "Sim" autoriza só o que o item adjacente ofereceu de forma reconhecida
-  (informação ou ação concreta do catálogo), nunca matrícula ou reserva.
-- **I5** Nenhum convite a próximo passo sem nomear ação disponível e verificável.
-- **I6** A engine nunca afirma execução. Passagem e matrícula só existem com
-  recibo do integrador.
+  (informação ou passagem), nunca matrícula ou reserva.
+- **I5** Nenhum convite a próximo passo que não seja o convite de passagem do
+  catálogo.
+- **I6** A engine nunca afirma execução. A passagem só existe com o recibo do
+  LATE.
 - **I7** Negativa nunca vira aceite. Convite recusado não se repete sem nova
   declaração de avanço.
-- **I8** `declined` nunca é perguntado de novo sem reabertura. `asked` tem no
-  máximo uma retomada justificada, e só quando é requisito da ação.
+- **I8** Campo em `declined` ou `asked` não é perguntado de novo nesta correção
+  (D4 adiada). A intenção de avançar leva à passagem com ficha parcial.
 - **I9** Pergunta sem fonte mantém `hold` e `pending.reason=missing_source` e
   nunca é mascarada por ACK.
 - **I10** Pedido humano, segurança, `clarify` de beneficiário, conflito com
   `verified` e gate financeiro continuam acima de todo ato.
-- **I11** Para fala breve adjacente, a decisão não depende do rótulo do
-  extrator (que oscila). Ela é determinística pela adjacência.
+- **I11** O ACK é reconhecido pelo sentido (rótulo do extrator) e pela
+  adjacência, sem lista de palavras (D9).
 - **I12** Ato breve reconhecido não acrescenta chamada de LLM. O custo fica
   igual ou abaixo do baseline.
+- **I13 (decisão 7)** Confirmação breve solta ("isso", "sim", "exatamente",
+  "obrigado", "certo" e equivalentes pelo sentido) nunca é evidência de campo
+  da ficha, em especial `intent=advance`, nem na primeira extração nem na
+  extração dirigida. O CR não emite essa citação em `changes` nem em
+  `state_update`, mesmo que a conferência aprove. Mecanismo: rótulo
+  `acknowledgement` descarta os itens do turno, os prompts de extração e de
+  conferência proíbem o item, e a guarda em código fica sem lista de palavras.
+- **I14 (D10)** Todo turno v1 registra uma linha `reason_decision` com
+  `step=qualification` e `decision=label=<kind> plan=<action> fallback=<motivo|->`.
+  Sem mensagem, citação, valor ou texto. O motivo é um identificador fechado
+  (ex.: `no_publishable_draft`, `extraction_failed`, `blocked`, `pending`).
 
 ### 6.7 Casos de teste
 
 Dados fictícios. "Resumo" é um texto do bot sem pergunta que recapitula a
 ficha. Cada caso confere texto, `changes`, `state_update`, `action`,
-`outcome` e `pending` separadamente, para rótulos `inconclusive`, `factual`,
-`discovery` e `blocked` do extrator e com rascunho aprovado e vetado.
+`outcome` e `pending` separadamente, com rascunho aprovado e vetado. Para os
+atos breves, o mesmo resultado vale para qualquer rótulo errado do extrator.
+Nesse caso, sem `acknowledgement`, vale I2 em vez do ACK.
 
 | Id | Contexto e fala | Resultado exigido |
 | --- | --- | --- |
-| C61-01 | Jornada de 22/12 sanitizada: política beneficiário/objetivo/intenção, ficha 3/3 com `research`, resumo gerado, "Isso" | `pause`, ACK fixo, nenhuma escrita, sem "?" e sem o texto de falta de fonte |
-| C61-02 | Mesmo contexto: "Sim", "Exatamente", "Isso mesmo", "Obrigado" | Igual a C61-01 |
-| C61-03 | "Sim" depois da cortesia fixa de pausa | ACK, texto diferente da cortesia, nenhuma escrita |
-| C61-04 | Resumo com `intent=considering`, "Isso" | `answer`, ACK, sem convite |
+| C61-01 | Jornada de 22/12 sanitizada: política beneficiário/objetivo/intenção, ficha 3/3 com `research`, resumo gerado, "Isso" | `pause`, ACK curto, nenhuma escrita, sem "?" e sem o texto de falta de fonte |
+| C61-02 | Mesmo contexto: "Sim", "Exatamente", "Obrigado", "Certo" | Igual a C61-01 |
+| C61-03 | "Sim" depois da cortesia fixa de pausa | ACK, nenhuma escrita, sem o texto de falta de fonte |
+| C61-04 | Resumo com `intent=considering`, "Isso" | `answer` + `continue`, nenhuma escrita, sem convite |
 | C61-05 | "Isso" sem adjacência (history vazio ou último item do cliente) | `hold`, nenhuma escrita, frase neutra, sem o texto de falta de fonte |
 | C61-06 | "Isso. E quanto dura?" sem fonte de duração | `hold`, `pending.reason=missing_source`, sem ACK |
-| C61-07 | "Não" depois de resumo | `hold`, nenhuma escrita, frase declarativa de correção, nunca ACK afirmativo |
+| C61-07 | "Não" breve depois de resumo | `hold`, nenhuma escrita, frase da negativa (D8), nunca ACK afirmativo |
 | C61-08 | "Não, é para minha filha" depois de resumo com beneficiário `self` | `clarify` (regra vigente) |
-| C61-09 | Ficha completa, `fit=pass`, "Gostei. Quero avançar." | `offer` com o convite concreto do catálogo (D1), nunca o convite vago |
-| C61-10 | "Sim" adjacente ao convite concreto | `handoff` + `escalate`, nenhuma escrita, sem afirmar matrícula |
-| C61-11 | "Sim" ao convite concreto com outra fala do cliente no meio | Não autoriza: sem `handoff`, nenhuma escrita |
-| C61-12 | "Não" ao convite concreto; no turno seguinte, "Ok" | Sem `handoff`, sem novo convite nos dois turnos, `intent` inalterado |
-| C61-13 | "Talvez" ou "Acho que sim" ao convite concreto | Sem `handoff`, nenhuma escrita |
+| C61-09 | Ficha completa, `fit=pass`, "Gostei. Quero avançar." | `offer` com o convite de passagem do catálogo, nunca o convite vago |
+| C61-10 | "Sim" adjacente ao convite de passagem entregue | `handoff` + `escalate`, nenhuma escrita, sem afirmar matrícula |
+| C61-11 | "Sim" ao convite de passagem com outra fala do cliente no meio | Não autoriza: sem `handoff`, nenhuma escrita |
+| C61-12 | "Não" ao convite de passagem; no turno seguinte, "Ok" | Frase de recusa (D8), sem `handoff`, sem novo convite nos dois turnos, `intent` inalterado |
+| C61-13 | "Talvez" ou "Acho que sim" ao convite de passagem | Sem `handoff`, nenhuma escrita |
 | C61-14 | J6: "Sim" ao convite de valores | Inalterado: só os valores publicados |
-| C61-15 | Ficha completa e `advance` com D1 recusada | Sem convite. Frase declarativa de limitação, sem promessa |
-| C61-16 | `advance` com nome em `asked`, sem foco | Convite concreto com ficha parcial (D3), nome não reperguntado, nunca `hold` sem saída |
-| C61-17 | `advance` com nome em `declined` | Igual a C61-16, sem `pause` e sem retomar o nome |
-| C61-18 | `advance` com campo etário obrigatório e regra publicada em `asked` | Uma retomada justificada (D4) ou convite à passagem. Elegibilidade nunca inferida |
+| C61-15 | "Sim" ao convite vago antigo ainda no histórico | Ambiguidade: sem `handoff`, nenhuma escrita, sem o texto de falta de fonte |
+| C61-16 | `advance` com nome em `asked`, sem foco | `handoff` + `escalate` com ficha parcial, sem repetir a pergunta |
+| C61-17 | `advance` com nome em `declined` | `handoff` + `escalate`, sem `pause` e sem retomar o nome |
+| C61-18 | `advance` com campo etário obrigatório (regra publicada) em `asked` | `handoff` + `escalate`. Elegibilidade nunca inferida, sem retomada |
 | C61-19 | `advance` com `fit=fail` | `hold` sem convite (regra vigente) |
-| C61-20 | `advance` com foco aberto no nome, sem rascunho | Responde sem repetir a pergunta, sem o texto de falta de fonte |
-| C61-21 | "Quero avançar." adjacente ao convite concreto | Aceite explícito: igual a C61-10 |
+| C61-20 | `advance` com foco aberto no nome | `handoff` + `escalate`, sem repetir a pergunta |
+| C61-21 | "Quero avançar." adjacente ao convite de passagem | Aceite explícito: igual a C61-10 |
 | C61-22 | Pedido de atendente em qualquer ponto | `handoff` + `escalate` (regra vigente) |
-| C61-23 | Todos os acima | Nenhum ACK, convite ou retomada cita valor sem pergunta de preço (#59) |
+| C61-23 | Todos os acima | Nenhum ACK, convite ou frase de recusa cita valor sem pergunta de preço (#59) |
+| C61-24 | Foco em `intent` depois da pergunta de intenção do catálogo; "Isso", "Isso mesmo", "Exatamente" ou "Obrigado" com `intent=advance` proposto e aprovado pela conferência | Nenhum item em `changes`, sem `offer`; `hold` sem o texto de falta de fonte |
+| C61-25 | Mesmo contexto: "Sim" ou "Certo" | Inalterado: item recusado (regressão da barreira vigente) |
+| C61-26 | Foco aberto em qualquer campo e "Isso" como única fala | A extração dirigida não trata "Isso" como resposta: nada em `changes` ou `facts` |
+| C61-27 | Qualquer turno v1, inclusive C61-01 | Uma linha `reason_decision step=qualification` com rótulo, plano e motivo, sem a fala do cliente |
 
 Regressões que não podem mudar: J1–J6, Q1–Q9, o convite de preço (seção 3),
-a extração dirigida, `declares_only_advance` e o caminho legado.
+a extração dirigida fora de C61-26, `declares_only_advance` e o caminho
+legado.
 
-### 6.8 Decisões do mantenedor
+### 6.8 Decisões do mantenedor (22/12/2026)
 
-- **D1** Ação concreta do convite. Opções: passagem à equipe (`handoff` +
-  `escalate`, recibo do integrador), ou não convidar até o contrato definir
-  outra ação (opção (c) da #61). Se for passagem, falta definir a frase.
-- **D2** Confirmar que o "sim" adjacente ao convite concreto resulta em
-  `escalate`, sem matrícula e com recibo do LATE.
-- **D3** Requisitos da passagem e a regra de fase: `offer` fora de `closer`
-  ou `closer` com lacunas que não são requisito da ação.
-- **D4** Retomada única de requisito da ação já perguntado. Sem marcador no
-  contrato, a "única vez" depende do histórico visível (seis falas). Para valer
-  além dele, é preciso um contador do integrador (mudança de contrato).
-- **D5** Campo recusado com `advance`: hoje é `pause`. Proposta: passagem
-  quando o campo não é requisito da ação.
-- **D6** Frase do ACK e mapeamento (`pause` com `research`, `answer` nos
-  demais). Frase fixa do motor, sem geração (proposta), ou rascunho revisado
-  com a frase fixa de reserva.
-- **D7** Silêncio (no-send) fica fora desta correção. `response_text` é
-  obrigatório e não vazio e `outcome` não tem valor de não envio. Silêncio
-  exige mudança de contrato nos dois lados.
-- **D8** Frases da negativa breve e da recusa de convite.
-- **D9** Conjunto fechado de falas breves de ACK (6.3) ou rótulo interno novo
-  no extrator. Proposta: conjunto fechado determinístico, sem novo rótulo.
-- **D10** Registro de decisão no caminho v1 (rótulo, plano, motivo do
-  fallback, sem conteúdo), para que o próximo caso de PROD seja atribuível.
+| Id | Decisão | Onde |
+| --- | --- | --- |
+| D1 | A única ação concreta de convite é a passagem para a equipe ("falar com a secretaria"), `handoff`/`escalate` com recibo do LATE (`transfer_id`). Convite vago proibido | 6.4, I5 |
+| D2 | "Sim" adjacente ao convite de passagem entregue resulta em `escalate`. Nunca matrícula, reserva ou promessa | 6.3, I4, I6 |
+| D3 | Avançar com obrigatório faltando leva à passagem com ficha parcial, sem repetir a pergunta. A SPEC separa obrigatório para a ficha de obrigatório para a passagem, por produto | 6.5 |
+| D4 | Retomada única de campo adiada | 6.5, I8 |
+| D5 | Campo recusado com avanço recebe o mesmo tratamento do D3, sem insistir | 6.5 |
+| D6 | Confirmação breve depois de resumo ou pausa vira ACK curto, sem escrita, fase, ação ou pergunta. Frase de referência, não fixada em código. `pause` com `research`, senão `continue` sem efeito | 6.3, I3 |
+| D7 | Silêncio (no-send) fora desta correção: `response_text` vazio dá 400 no LATE e não existe no-send | — |
+| D8 | Frases da negativa breve e da recusa do convite propostas em 6.3, revisadas na PR | 6.3 |
+| D9 | ACK pelo sentido: rótulo do extrator mais adjacência. Sem ampliar `AFFIRMATIVE` e sem lista de palavras | 6.2, I11 |
+| D10 | Registrar, sem conteúdo, rótulo, plano e motivo do fallback ou hold no caminho v1 | I14 |
+| 7 | Confirmação breve solta nunca é evidência de campo, em especial `intent=advance` | I13, C61-24 a C61-26 |
+
+Pontos para a revisão da PR: o texto do convite de passagem, as frases do D8,
+a chave `handoff_required` (extensão futura) e o caso de obrigatório nunca
+perguntado com `advance` (6.5).
 
 ### 6.9 Proposta, sem implementação: Academia SDR-02
 
@@ -684,6 +714,8 @@ Unidade de ensino (JSON, um arquivo por situação, campos fechados):
 - **Onde ficaria:** dados em `src/commercial_reasoner/academy/` (pacote, sem
   dependência de produto, canal ou LATE) e testes em `tests/academy/`
   (esquema, ausência de dados reais, ids únicos, contraste positivo/negativo).
+- **Frases de referência:** o ACK, a negativa e a recusa (6.3) entram como
+  exemplos de unidades, não como constantes do motor.
 - **Seleção sem inflar o prompt:** chave determinística (ato adjacente,
   `action`, `kind`, papel da fase, ids das lacunas) escolhe no máximo duas
   unidades por turno, com teto de tokens medido. Sem chamada extra de LLM e
