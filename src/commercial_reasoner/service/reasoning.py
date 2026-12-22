@@ -709,6 +709,7 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
     proposal = req._qualification_proposal
     if proposal is not None:
         label = proposal.kind
+    mixed = False  # a brief act carrying an item or a question: the model contradicts itself (fail closed)
     if proposal is not None and proposal.kind in BRIEF_ACTS:
         # I13: a brief act (acknowledgement, acceptance, refusal) declares nothing, so nothing it carries enters.
         # An item or a question next to it is the model contradicting itself: the turn is inconclusive (fail closed).
@@ -812,8 +813,8 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
     accepts = (reply in _SHORT_YES and first_invite) or advancing or (
         kind == "acceptance" and not hedged and not brief_reply(req.message)
         and not _NOT_AFFIRMATIVE_ANSWER.intersection(_words(req.message)))
-    if (invited and not hard_block and p.focus is None and "?" not in req.message and p.fit != "fail"
-            and accepts):
+    if (invited and not hard_block and not mixed and p.focus is None and "?" not in req.message
+            and p.fit != "fail" and accepts):
         # D2: a yes (or a new declared advance) right after the delivered invitation accepts the handoff, and only
         # that: the integrator transfers and confirms with its own receipt; nothing is enrolled or promised.
         return finish(_HANDOFF_TEXT, decide(q, p, outcome="escalate"), Outcome.ESCALATE)

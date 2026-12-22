@@ -360,6 +360,13 @@ def test_an_acceptance_with_items_or_with_a_proven_impediment_never_hands_off():
     assert _turn(data, "acceptance", supported=False)["action"] != "handoff"
 
 
+@pytest.mark.parametrize("message", ["Pode", "Sim", "Ok"])
+def test_a_short_yes_whose_acceptance_label_carries_an_item_never_hands_off(message):  # C61-36, Codex P2 on #72
+    goal = {"kind": "goal", "value": "mudar de área", "source": "customer", "quote": message}
+    r = _turn(_invited(message), "acceptance", facts=[goal], supported=False)
+    assert r["action"] != "handoff" and r["outcome"] == "continue" and r["state"] == NOTHING_WRITTEN
+
+
 def test_acceptance_and_refusal_through_the_real_code_skip_the_directed_look_and_the_proof(monkeypatch):
     for label, message, action in (("acceptance", ACCEPTANCE, "handoff"), ("refusal", LONG_REFUSAL, "answer")):
         data = _invited(message)
