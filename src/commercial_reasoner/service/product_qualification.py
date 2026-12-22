@@ -67,6 +67,29 @@ def bare_reply(text: str) -> str:
     return " ".join(_plain(text).split()).strip(" .!?,")
 
 
+# ponytail: closed grammatical class of brief confirmations (anaphoric words and interjections of agreement or
+# thanks), like `_NOT_A_PLAIN_DECLARATION`. Maintainer decision 2026-12-22 (#61, exception to D9): it only REFUSES
+# evidence, never recognizes an acknowledgement (that is the extractor's label plus adjacency). Widen it only
+# when a real transcript shows a brief confirmation that got through.
+_BRIEF_CONFIRMATION = frozenset({
+    "isso", "isto", "esse", "essa", "este", "esta", "aquilo", "ai", "mesmo", "mesma", "e", "eh", "pois", "ta",
+    "bom", "sim", "s", "ok", "okay", "certo", "certa", "certinho", "exato", "exata", "exatamente", "justamente",
+    "perfeito", "perfeita", "claro", "beleza", "combinado", "correto", "correta", "verdade", "positivo", "otimo",
+    "otima", "show", "uhum", "aham", "obrigado", "obrigada", "brigado", "brigada", "obg", "valeu", "grato", "grata",
+    "agradeco", "muito",
+})
+
+
+def brief_reply(text: str) -> bool:
+    """A bare or hedged reply, or a brief confirmation: never evidence of any field (I13).
+
+    Checked on the customer's whole message as well as on the quote, so a partial quote of a brief message
+    ("Si" of "Sim") is refused too.
+    """
+    words = re.findall(r"[a-z0-9]+", _plain(text))
+    return bare_reply(text) in AFFIRMATIVE | HEDGED or (bool(words) and set(words) <= _BRIEF_CONFIRMATION)
+
+
 def misattributed(field: str, quote: str, beneficiary: str | None) -> bool:
     """The quote's grammatical subject contradicts whose attribute the field is."""
     text = _plain(quote)
@@ -389,7 +412,10 @@ class TurnProposal(WireModel):
     """Internal untrusted extraction, distinct from the signed callback."""
     changes: list[Change] = Field(max_length=9)
     clear: list[Literal["goal", "experience", "schedule_preference", "class_choice"]] = Field(max_length=4)
-    kind: Literal["factual", "discovery", "recommendation", "age_question", "blocked", "inconclusive", "clarify"]
+    # `acknowledgement` (#61, internal, never on the wire): confirms or thanks for the bot's last delivered
+    # sentence and declares nothing; the engine adds the adjacency check.
+    kind: Literal["factual", "discovery", "recommendation", "age_question", "blocked", "inconclusive", "clarify",
+                  "acknowledgement"]
     age_rule: bool
 
     @model_validator(mode="after")
@@ -431,7 +457,7 @@ def pending_targets(q: Qualification, message: str, said: set[str]) -> list[str]
     look would be useless: no question open, a bare reply (never an answer), or a message that only
     asks. An age pair counts as one dimension.
     """
-    if bare_reply(message) in AFFIRMATIVE | HEDGED:
+    if brief_reply(message):
         return []
     if not any("?" not in sentence for sentence in re.findall(r"[^.!?]+[.!?]?", message) if sentence.strip(" .!?,")):
         return []
@@ -518,8 +544,8 @@ def supported_changes(
     def invalid(change: Change) -> str | None:  # noqa: C901
         if not change.quote.strip() or change.quote not in message or "?" in change.quote:
             return "invalid current evidence"
-        if bare_reply(change.quote) in AFFIRMATIVE | HEDGED:
-            return "bare or hedged reply is inconclusive"
+        if brief_reply(change.quote) or brief_reply(message):
+            return "bare, hedged or brief confirmation is never evidence"
         # Decline, reopen and clear are the interlocutor's acts on the collection.
         if change.op == "set" and misattributed(change.id, change.quote, beneficiary):
             return "evidence attributed to the wrong person"

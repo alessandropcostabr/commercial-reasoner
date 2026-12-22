@@ -225,6 +225,7 @@ class ReasonRequest(StrictContractModel):
     _qualification_plan: QualificationUpdate | None = PrivateAttr(default=None)
     # A bare yes accepted the bot's proven invitation to inform the prices (v1 only).
     _price_invite: bool = PrivateAttr(default=False)
+    _act: str | None = PrivateAttr(default=None)
     _qualification_profile: dict = PrivateAttr(default_factory=dict)
     _state_facts: list[CommercialFact] = PrivateAttr(default_factory=list)
     # Itens que a fala da tentativa atual citou, fora os que o gerador apontou

@@ -17,7 +17,7 @@ from commercial_reasoner.service.contract import ReasonRequest, serialize
 from commercial_reasoner.service.product_qualification import Change
 from commercial_reasoner.service.reasoning import reason
 
-INVITE = "Gostaria de conversar sobre o próximo passo?"
+INVITE = "Quer que eu passe seu atendimento para a secretaria?"  # D1 (#61): the vague next-step invitation is gone
 
 
 def declares_only_advance(*args):

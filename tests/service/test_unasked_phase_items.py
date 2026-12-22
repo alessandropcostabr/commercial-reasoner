@@ -80,7 +80,9 @@ def test_an_unasked_goal_from_the_first_extraction_is_recorded_and_the_output_ke
     # same keys the first extraction has always been asked for
     extraction = " ".join(llm._QUALIFICATION_EXTRACTION.split())
     assert "facts (kind, value, source=customer, quote), changes (id, op, quote, value somente em set), clear" in extraction
-    assert "kind (factual, discovery, recommendation, age_question, blocked, inconclusive, clarify), age_rule" in extraction
+    # #61 D9: one internal label added, the keys unchanged
+    assert ("kind (factual, discovery, recommendation, age_question, blocked, inconclusive, clarify, acknowledgement), "
+            "age_rule") in extraction
 
 
 def test_the_directed_look_and_the_proof_are_untouched_by_the_phase_items(monkeypatch):

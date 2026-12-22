@@ -15,7 +15,7 @@ from commercial_reasoner.service.reasoning import GeneratedTurn, reason
 
 NOTICE = "Não tenho informação segura para responder a esse ponto agora."
 PAUSE = "Entendi. Se surgir alguma dúvida, é só perguntar."
-INVITE = "Gostaria de conversar sobre o próximo passo?"
+INVITE = "Quer que eu passe seu atendimento para a secretaria?"  # D1 (#61): the vague next-step invitation is gone
 
 # --- Q4.2 (chamadas 15 a 19): "Gostei. Quero avançar." ---
 ADVANCE = "Gostei. Quero avançar."
@@ -48,13 +48,15 @@ def _unanswered_name(message):
 
 def test_v1_vetoed_draft_then_empty_draft_after_a_declaration_gets_the_engine_sentence_not_the_notice(monkeypatch):
     # Real run: 15 extract, 16 proof, 17 draft, 18 veto, 19 empty draft, then "Não tenho informação segura".
+    # #61 D3: the name was asked and never answered, so the advance now goes to the team with the partial record
+    # before any draft is written (it used to be a hold with the pause courtesy).
     seen, out = _turn(monkeypatch, _unanswered_name(ADVANCE), extract=[RAW_ADVANCE_EXTRACT], directed=[NOTHING],
                       proof=[RAW_PROOF_OK], generate=[RAW_DRAFT, RAW_EMPTY], verify=[RAW_VETO])
     update = out["qualification_update"]
-    assert update["action"] == "hold"
-    assert out["response_text"] == PAUSE and "Que bom, Ana" not in out["response_text"]
-    assert [c["id"] for c in update["changes"]] == ["intent"] and out["outcome"] == "continue"
-    assert _kinds(seen).count("verify") == 1  # no review of the engine's own sentence
+    assert (update["action"], update["target"], out["outcome"]) == ("handoff", None, "escalate")
+    assert "Que bom, Ana" not in out["response_text"] and "Não tenho informação segura" not in out["response_text"]
+    assert [c["id"] for c in update["changes"]] == ["intent"]
+    assert "generate" not in _kinds(seen) and "verify" not in _kinds(seen)
 
 
 def test_v1_vetoed_draft_then_empty_draft_on_an_offer_delivers_only_the_fixed_invitation(monkeypatch):
@@ -124,9 +126,13 @@ def test_v1_an_unreachable_review_on_a_declaration_also_converges(monkeypatch):
 
 
 def test_v1_a_hold_that_blocks_something_keeps_the_notice_when_no_draft_survives():
-    # The hold of a conflict or a refusal is not "nothing to say": the honest notice stays.
-    out = call(full(ADVANCE, intent="research"), kind="blocked", draft="", review=False)
+    # The hold of a conflict or a refusal is not "nothing to say": the honest notice stays when the customer asked
+    # something. #61 I2 (decided): a message that asks nothing never gets "Não tenho informação segura", whatever
+    # the label; the hold stays and the text is the engine's courtesy.
+    out = call(full(ADVANCE + " Quanto custa?", intent="research"), kind="blocked", draft="", review=False)
     assert out["qualification_update"]["action"] == "hold" and out["response_text"] == NOTICE
+    out = call(full(ADVANCE, intent="research"), kind="blocked", draft="", review=False)
+    assert out["qualification_update"]["action"] == "hold" and out["response_text"] == PAUSE
 
 
 # --- roteamento por tipo de chamada (a ordem entre tipos não importa; dentro de cada tipo, a fila) ---
@@ -494,11 +500,12 @@ def test_v1_the_whole_i21_journey_with_the_name_omitted_by_the_first_extraction_
 @pytest.mark.parametrize("directed", [None, NOTHING, "isto não é json"])
 def test_v1_when_the_directed_look_fails_too_the_journey_goes_on_without_the_name_and_without_the_notice(
         monkeypatch, directed):
-    # The case left for the owner (a mandatory item asked and never answered): a hold, but never the
-    # "sem informação segura" notice for a turn that only declares something.
+    # The case left for the owner (a mandatory item asked and never answered), decided in #61 (D3): the advance
+    # goes to the team with the partial record, never the "sem informação segura" notice nor a repeated question.
     out2, out4 = _journey(monkeypatch, directed if directed is not None else "")
     assert {c["id"] for c in out2["qualification_update"]["changes"]} == {"intent"}
-    assert out4["qualification_update"]["action"] == "hold" and out4["response_text"] == PAUSE
+    assert (out4["qualification_update"]["action"], out4["outcome"]) == ("handoff", "escalate")
+    assert "Como posso chamar você?" not in out4["response_text"]
 
 
 @pytest.mark.parametrize("raw", [
