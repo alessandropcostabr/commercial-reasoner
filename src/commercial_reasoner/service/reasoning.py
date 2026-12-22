@@ -795,7 +795,7 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
     last_bot = req.history[-1].text if req.history and req.history[-1].role == "bot" else None
     invited = last_bot is not None and invites_handoff(last_bot)
     advancing = any(c.id == "intent" and c.op == "set" and c.value == "advance" for c in changes)
-    if (invited and not hard_block and p.focus is None and "?" not in req.message
+    if (invited and not hard_block and p.focus is None and "?" not in req.message and p.fit != "fail"
             and (reply in AFFIRMATIVE - _NOT_AFFIRMATIVE_ANSWER or advancing)):
         # D2: a yes (or a new declared advance) right after the delivered invitation accepts the handoff, and only
         # that: the integrator transfers and confirms with its own receipt; nothing is enrolled or promised.

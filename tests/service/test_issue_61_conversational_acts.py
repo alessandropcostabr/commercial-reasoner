@@ -296,6 +296,16 @@ def test_advance_with_a_proven_impediment_stays_hold():  # C61-19
     assert r["action"] == "hold" and r["outcome"] == "continue"
 
 
+@pytest.mark.parametrize("message,changes", [("Sim", []), ("Quero avançar.", ADVANCE)])
+def test_a_yes_to_the_invitation_with_a_proven_impediment_does_not_hand_off(message, changes):  # C61-19, 6.4
+    data = _invited(message)
+    data["qualification"]["fit"] = "fail"
+    data["qualification"]["fields"].insert(2, {"id": "age_eligible", "phase": "identificar", "required": True})
+    data["qualification"]["known"].append({"id": "age_eligible", "value": False, "source": "customer"})
+    r = _turn(data, "discovery", changes=changes, supported=False)
+    assert r["action"] != "handoff" and r["outcome"] == "continue"
+
+
 # --- Decision 7 (I13): a bare confirmation is never evidence for a record field ---------------------------
 
 INTENT_QUESTION = "Você está pesquisando, considerando as opções ou quer avançar agora?"  # catalog question
