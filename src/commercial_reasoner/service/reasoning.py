@@ -601,6 +601,9 @@ _PRICE_INVITE = re.compile(
     r"|^(?:voce )?(?:quer|gostaria de|deseja) (?:saber|receber|ver) " + _PRICE_WORD + r"$"
 )
 _NOT_AFFIRMATIVE_ANSWER = frozenset({"nao", "n"})
+# ponytail: maintainer decision 2026-12-22 (#61, D2): the short, clear yeses that accept the delivered handoff
+# invitation, and nothing else. Never "pode ser" or a hedge. Accepting only: never field evidence (I13).
+_SHORT_YES = frozenset({"sim", "s", "ok", "okay", "claro", "certo", "beleza", "uhum", "aham", "pode", "pode sim"})
 
 
 def invites_price(text: str) -> bool:
@@ -802,9 +805,11 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
     invited = last_bot is not None and invites_handoff(last_bot)
     advancing = any(c.id == "intent" and c.op == "set" and c.value == "advance" for c in changes)
     hedged = _hedged(req.message)
+    # D2: a short clear yes accepts the first delivered invitation; an earlier one was not accepted (I7).
     # D9: an acceptance in other words is the extractor's label plus the adjacency checked here. A hedge, a "no"
-    # or a brief confirmation ("ok", "beleza") never accepts, whatever the label: of those, only "sim" does (D2).
-    accepts = reply == "sim" or advancing or (
+    # or another brief confirmation never accepts, whatever the label.
+    first_invite = sum(m.role == "bot" and invites_handoff(m.text) for m in req.history) == 1
+    accepts = (reply in _SHORT_YES and first_invite) or advancing or (
         kind == "acceptance" and not hedged and not brief_reply(req.message)
         and not _NOT_AFFIRMATIVE_ANSWER.intersection(_words(req.message)))
     if (invited and not hard_block and p.focus is None and "?" not in req.message and p.fit != "fail"

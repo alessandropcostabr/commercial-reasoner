@@ -79,6 +79,7 @@ _BRIEF_CONFIRMATION = frozenset({
     "perfeito", "perfeita", "claro", "beleza", "combinado", "correto", "correta", "verdade", "positivo", "otimo",
     "otima", "show", "uhum", "aham", "obrigado", "obrigada", "brigado", "brigada", "obg", "valeu", "grato", "grata",
     "agradeco", "muito",
+    "pode",  # maintainer D2 decision of 22/12: a short yes to the handoff invitation, never field evidence (I13)
 })
 
 

@@ -284,14 +284,46 @@ def test_a_hesitation_to_the_invitation_gets_a_courtesy_whatever_the_label(kind,
         assert (r["action"], r["text"], r["outcome"], r["changes"]) == ("hold", PAUSE, "continue", [])
 
 
-@pytest.mark.parametrize("message", ["Ok", "Beleza", "Pode ser", "Certo", "Claro", "Ok, obrigado"])
+SHORT_YES = ["Sim", "S", "Ok", "Okay", "Claro", "Certo", "Beleza", "Uhum", "Aham", "Pode", "Pode sim."]
+REPEATED = [{"role": "bot", "text": INVITE}, {"role": "user", "text": LONG_REFUSAL},
+            {"role": "bot", "text": "Tudo bem. " + INVITE}]  # a repeated invitation, as before this fix
+
+
+@pytest.mark.parametrize("message", SHORT_YES)
+@pytest.mark.parametrize("kind", ["inconclusive", "discovery", "factual", "acknowledgement"])
+def test_a_short_clear_yes_right_after_the_invitation_hands_off(message, kind):  # C61-32, D2 decided 22/12
+    r = _turn(_invited(message), kind)
+    assert (r["action"], r["outcome"]) == ("handoff", "escalate")
+    assert r["state"] == NOTHING_WRITTEN and r["changes"] == [] and not r["acts"]
+
+
+@pytest.mark.parametrize("message", SHORT_YES)
+def test_a_short_yes_never_accepts_after_a_refusal_with_a_question_or_with_a_proven_impediment(message):
+    r = _turn(_invited(message, history=REPEATED), "inconclusive", supported=False)  # QA defect 1
+    assert r["action"] not in {"offer", "handoff"} and INVITE not in r["text"]
+    r = _turn(_invited(message.rstrip(".") + "?"), "factual", supported=False)
+    assert r["action"] != "handoff" and r["outcome"] == "continue"
+    data = _invited(message)
+    data["qualification"]["fit"] = "fail"
+    data["qualification"]["fields"].insert(2, {"id": "age_eligible", "phase": "identificar", "required": True})
+    data["qualification"]["known"].append({"id": "age_eligible", "value": False, "source": "customer"})
+    assert _turn(data, "discovery", supported=False)["action"] != "handoff"
+
+
+@pytest.mark.parametrize("message", ["Pode ser", "Talvez", "Acho que sim", "Acho que pode ser", "Não sei",
+                                     "Sei lá", "Ok, obrigado"])
 @pytest.mark.parametrize("kind", ["acceptance", "acknowledgement", "inconclusive", "factual"])
-def test_a_brief_confirmation_to_the_invitation_is_not_a_yes(message, kind):  # C61-32, D2: only "sim"
+def test_pode_ser_a_hedge_or_another_brief_confirmation_never_accepts(message, kind):  # C61-32
     r = _turn(_invited(message), kind, supported=False)
     assert r["action"] not in {"offer", "handoff"} and r["outcome"] == "continue" and r["changes"] == []
     assert INVITE not in r["text"]
-    r = _turn(_invited(message, history=LATER), kind, supported=False)  # after a refusal, too (QA defect 1)
-    assert r["action"] not in {"offer", "handoff"} and INVITE not in r["text"]
+
+
+def test_a_short_yes_is_still_never_field_evidence():  # I13 unchanged by D2
+    for word in ("Ok", "Beleza", "Pode", "Pode sim"):
+        r = _turn(_intent_asked(word), "discovery", changes=[{"id": "intent", "op": "set", "value": "advance",
+                                                              "quote": word}])
+        assert r["changes"] == [] and r["action"] != "offer"
 
 
 @pytest.mark.parametrize("message", [ACCEPTANCE, "Sim, pode encaminhar.", "Quero falar com a secretaria, sim."])

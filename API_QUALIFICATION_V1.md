@@ -535,7 +535,7 @@ entregue, como na seção 3.
 | --- | --- | --- | --- | --- |
 | ACK de resumo ou pausa (D6) | Rótulo `acknowledgement` adjacente a item do bot sem pergunta (resumo, cortesia de pausa, ACK anterior), sem foco aberto | Nenhuma: `changes=[]`, `state_update` vazio | `pause` se `intent=research`, senão `answer`; `continue` | ACK curto, sem pergunta, convite, preço ou promessa. Referência (não fixada em código): "Perfeito! Se surgir alguma dúvida sobre o curso, estou à disposição." |
 | Aceite de informação | Breve afirmativo adjacente a convite informativo reconhecido (hoje só o de preço, seção 3) | Nenhuma | `answer`; `continue` | Só a informação oferecida, com fonte (regra vigente) |
-| Aceite da passagem (D2, D9) | "Sim" adjacente ao convite de passagem entregue (6.4), declaração explícita de avanço adjacente a ele, ou aceite com outras palavras (rótulo `acceptance`) adjacente a ele, sem "?", sem "não", sem hesitação e sem ser confirmação breve. "Ok", "beleza", "pode ser" e as demais confirmações breves não aceitam | Nenhuma | `handoff`; `escalate` | Texto neutro de `escalate`. O LATE executa e confirma com o próprio recibo (`transfer_id`) |
+| Aceite da passagem (D2, D9) | Afirmativa curta clara ("sim", "s", "ok", "okay", "claro", "certo", "beleza", "uhum", "aham", "pode", "pode sim") adjacente ao primeiro convite de passagem entregue (6.4), declaração explícita de avanço adjacente a ele, ou aceite com outras palavras (rótulo `acceptance`) adjacente a ele, sem "?", sem "não", sem hesitação e sem ser confirmação breve. "Pode ser", "talvez", "acho que…" e todo o `HEDGED` nunca aceitam | Nenhuma | `handoff`; `escalate` | Texto neutro de `escalate`. O LATE executa e confirma com o próprio recibo (`transfer_id`) |
 | Negativa breve (D8) | "Não" breve adjacente a resumo | Nenhuma | `hold`; `continue` | Referência: "Tudo bem. Se algo do que eu disse não estiver certo, é só me contar." |
 | Correção com conteúdo | Fala que corrige um dado ("Não, é para minha filha") | Fluxo normal, com evidência e `clarify` | Regra vigente | Regra vigente |
 | Recusa da passagem (D8) | "Não" breve ou recusa com outras palavras (rótulo `refusal`) adjacente ao convite de passagem | Nenhuma (`intent` não muda) | `pause` se `research`, senão `answer`; `continue` | Referência: "Tudo bem, sem problema. Se quiser falar com a secretaria depois, é só me avisar." Sem novo convite |
@@ -687,7 +687,7 @@ Nesse caso, sem `acknowledgement`, vale I2 em vez do ACK.
 | C61-29 | Recusa longa ao convite de passagem (ex.: "Agora não, obrigado, só estava olhando."), rótulo `refusal` | Frase de recusa (D8), sem `offer`, sem `handoff`, sem novo convite, nenhuma escrita |
 | C61-30 | Qualquer fala sem aceite depois do convite (recusa longa, hesitação, mudança de assunto), com qualquer rótulo | Nunca `offer`, `handoff` ou o texto do convite |
 | C61-31 | Hesitação ao convite ("Hum, talvez.", "Acho que pode ser."), inclusive com rótulo `acceptance` | `hold` com a cortesia fixa, sem convite e sem `handoff` |
-| C61-32 | "Ok", "Beleza", "Pode ser", "Certo", "Claro" ao convite, com qualquer rótulo; o mesmo depois de uma recusa | Sem `handoff` e sem novo convite (D2: só "sim") |
+| C61-32 | Afirmativa curta clara do D2 ("Ok", "Beleza", "Pode", "S"...) logo depois do primeiro convite, com qualquer rótulo | `handoff` + `escalate`, nenhuma escrita. Com "?", depois de um convite anterior não aceito ou com `fit=fail`: sem `handoff`. "Pode ser", "Talvez", "Acho que pode ser" e confirmação breve fora da lista ("Ok, obrigado"): sem `handoff` e sem novo convite. Nenhuma dessas palavras entra como evidência (I13) |
 | C61-33 | Aceite com outras palavras adjacente ao convite (ex.: "Pode passar para ela, por favor."), rótulo `acceptance` | `handoff` + `escalate`, nenhuma escrita |
 | C61-34 | A mesma fala com outro rótulo, ou o rótulo `acceptance` sem adjacência ao convite | Sem `handoff`; sem adjacência, `hold` |
 | C61-35 | Rótulo `acceptance` com "?", com "não" ou com hesitação na fala | Sem `handoff` |
@@ -702,7 +702,7 @@ legado.
 | Id | Decisão | Onde |
 | --- | --- | --- |
 | D1 | A única ação concreta de convite é a passagem para a equipe ("falar com a secretaria"), `handoff`/`escalate` com recibo do LATE (`transfer_id`). Convite vago proibido | 6.4, I5 |
-| D2 | "Sim" adjacente ao convite de passagem entregue resulta em `escalate`. Nunca matrícula, reserva ou promessa | 6.3, I4, I6 |
+| D2 | Afirmativa curta clara ("sim", "s", "ok", "okay", "claro", "certo", "beleza", "uhum", "aham", "pode", "pode sim") adjacente ao convite de passagem entregue, sem "?", sem recusa anterior desse convite, sem bloqueio e sem `fit=fail`, resulta em `escalate` (redação de 22/12; antes, só "sim"). "Pode ser", "talvez", "acho que…" e todo o `HEDGED` nunca aceitam. Só aceita o convite: nunca é evidência de campo (I13). Nunca matrícula, reserva ou promessa | 6.3, I4, I6 |
 | D3 | Avançar com obrigatório faltando leva à passagem com ficha parcial, sem repetir a pergunta. A SPEC separa obrigatório para a ficha de obrigatório para a passagem, por produto | 6.5 |
 | D4 | Retomada única de campo adiada | 6.5, I8 |
 | D5 | Campo recusado com avanço recebe o mesmo tratamento do D3, sem insistir | 6.5 |
@@ -770,11 +770,15 @@ Unidade de ensino (JSON, um arquivo por situação, campos fechados):
   - `acknowledgement` com item proposto ou com "?" na mensagem vira
     `inconclusive`, sem nenhum item (falha fechada).
   - `acknowledgement` adjacente ao convite de passagem não é aceite. É
-    ambiguidade: só "sim", nova declaração de avanço ou o rótulo
-    `acceptance` (com as recusas de 6.2) aceitam. Até o follow-up, o código
-    aceitava qualquer `AFFIRMATIVE` afirmativo ("ok", "beleza", "pode ser",
-    "claro", "certo", "uhum", "aham", "s", "okay"), mais largo que o D2;
-    agora só "sim".
+    ambiguidade: só a afirmativa curta clara do D2, nova declaração de avanço
+    ou o rótulo `acceptance` (com as recusas de 6.2) aceitam. Até o
+    follow-up, o código aceitava qualquer `AFFIRMATIVE` afirmativo, inclusive
+    "pode ser"; agora é a lista fechada `_SHORT_YES` do D2.
+  - "Sem recusa anterior desse convite" em código: a afirmativa curta só
+    aceita o primeiro convite entregue no histórico visível. Um convite
+    anterior que não virou passagem não foi aceito (I7). Depois de nova
+    declaração de avanço e novo convite, aceitam o rótulo `acceptance` ou o
+    avanço declarado.
   - `acceptance` e `refusal` com item proposto ou com "?" viram
     `inconclusive`, como o `acknowledgement`. Nenhum dos três passa pela
     extração dirigida nem pela conferência.
@@ -811,6 +815,7 @@ Unidade de ensino (JSON, um arquivo por situação, campos fechados):
     certa, certinho, exato, exata, exatamente, justamente, perfeito,
     perfeita, claro, beleza, combinado, correto, correta, verdade, positivo,
     ótimo, ótima, show, uhum, aham, obrigado, obrigada, brigado, brigada,
-    obg, valeu, grato, grata, agradeço, muito. Só recusa quando **todas** as
+    obg, valeu, grato, grata, agradeço, muito, pode ("pode" entrou com a
+    decisão do D2 de 22/12: aceita o convite, nunca é evidência). Só recusa quando **todas** as
     palavras da fala ou da citação são da classe ("Isso, quero avançar" vale
     pela citação "quero avançar").
