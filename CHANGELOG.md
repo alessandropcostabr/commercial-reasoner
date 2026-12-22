@@ -2,6 +2,7 @@
 
 ## Em revisão
 
+- Qualificação v1, issue #61, follow-up da rodada paga: sem segunda passagem (o `escalate` do gerador logo depois de "Entendi seu pedido." vira `continue` com o aviso honesto), `routing_rule` só com regra de encaminhamento no playbook (senão `missing_source`), e a frase de hesitação do prompt de extração passa a valer só diante do convite de passagem (antes empurrava falas com condição, como "quero conhecer a profissão antes de decidir", para `inconclusive`).
 - Qualificação v1, issue #61, follow-up do convite de passagem (ensaio offline da QA sobre `166cd23`):
   - (I7) Convite de passagem entregue e não aceito não se repete sem nova declaração de avanço, qualquer que seja a resposta (recusa longa, hesitação, mudança de assunto, "ok"). Antes só o "não" breve bloqueava a repetição, e um "ok" ao convite repetido passava o atendimento.
   - (D2, redação decidida pelo mantenedor em 22/12) Afirmativa curta clara aceita o convite adjacente: "sim", "s", "ok", "okay", "claro", "certo", "beleza", "uhum", "aham", "pode", "pode sim" (`_SHORT_YES`), só no primeiro convite entregue, sem "?", sem bloqueio e sem `fit=fail`. "Pode ser", "talvez", "acho que…" e todo o `HEDGED` nunca aceitam (o código aceitava qualquer afirmativo do `AFFIRMATIVE`, inclusive "pode ser"). Essas palavras continuam nunca sendo evidência de campo (I13): "pode" entrou em `_BRIEF_CONFIRMATION`, porque "Pode" citado como `intent=advance` passava pela barreira.

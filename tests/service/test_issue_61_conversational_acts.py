@@ -11,7 +11,7 @@ import pytest
 from test_product_qualification import PRICE_DRAFT, _invite_data, _scripted, full, payload
 
 from commercial_reasoner.service import llm
-from commercial_reasoner.service.contract import ReasonRequest, serialize
+from commercial_reasoner.service.contract import Outcome, ReasonRequest, serialize
 from commercial_reasoner.service.product_qualification import QualificationUpdate, TurnProposal
 from commercial_reasoner.service.reasoning import GeneratedTurn, ReplyReview, reason
 
@@ -386,7 +386,53 @@ def test_the_extraction_prompt_carries_the_acceptance_and_refusal_labels():
     assert "acceptance, refusal)" in extraction
     assert "a passagem do atendimento para a secretaria que a última mensagem do atendente propôs: acceptance" in (
         extraction)
-    assert "Hesitação, dúvida ou condição não aceitam nem recusam: inconclusive" in extraction
+    # Scoped to the invitation: an unscoped version pushed first messages with a condition to inconclusive.
+    assert "Hesitação, dúvida ou condição diante desse convite não o aceitam nem recusam: inconclusive" in extraction
+
+
+HANDED_OFF = [{"role": "bot", "text": "Que bom. " + INVITE}, {"role": "user", "text": "Sim"},
+              {"role": "bot", "text": "Entendi seu pedido."}]  # _HANDOFF_TEXT, the escalate text
+
+
+ROUTING = " Encaminhe pedidos de vagas à secretaria."  # a playbook routing rule
+
+
+def _escalating(data, kind, topic=None):
+    """The generator escalates (with a routing topic, it would be a `routing_rule` pending)."""
+    def extract(req):
+        req._qualification_proposal = TurnProposal(changes=[], clear=[], kind=kind, age_rule=False)
+        return []
+
+    def generate(req):
+        return GeneratedTurn(response_text="Já passei, aguarde.", outcome=Outcome.ESCALATE,
+                             **({"pending_topic": topic} if topic else {}))
+
+    return json.loads(serialize(reason(ReasonRequest.model_validate(data), generate,
+                                       lambda *_: ReplyReview(True, False), extract)))
+
+
+@pytest.mark.parametrize("topic", [None, "Já passou pra secretaria?"])
+@pytest.mark.parametrize("kind", ["factual", "inconclusive"])
+def test_the_generators_escalate_right_after_the_handoff_text_never_hands_off_again(kind, topic):  # C61-37
+    data = _invited("Já passou pra secretaria?", history=HANDED_OFF)
+    data["playbook"] = (data.get("playbook") or "") + ROUTING  # the topic would pass the routing rule
+    out = _escalating(data, kind, topic)
+    assert (out["qualification_update"]["action"], out["outcome"]) == ("hold", "continue")
+    assert out["response_text"] == NO_SAFE_INFO and out["pending"] is None  # draft and topic dropped (I2/I6)
+    # An explicit human request is another path and still escalates.
+    r = _turn(_invited("Quero falar com a secretaria.", history=HANDED_OFF), kind)
+    assert (r["action"], r["outcome"]) == ("handoff", "escalate")
+
+
+def test_a_routing_rule_pending_needs_a_routing_rule_in_the_playbook():  # C61-38
+    data = full("Tem vaga na turma de quarta?", intent="considering")
+    data["playbook"] = "Turmas: quarta 19h."  # no routing rule at all
+    out = _escalating(data, "factual", "vagas na turma de quarta")
+    assert out["outcome"] == "continue" and out["qualification_update"]["action"] != "handoff"
+    assert out["pending"]["reason"] == "missing_source"
+    data["playbook"] += ROUTING
+    out = _escalating(data, "factual", "vagas na turma de quarta")
+    assert out["outcome"] == "escalate" and out["pending"]["reason"] == "routing_rule"
 
 
 # --- Advance with a record gap (D3, D5) ----------------------------------------------------------------------
