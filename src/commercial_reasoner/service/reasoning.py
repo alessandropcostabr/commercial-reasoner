@@ -939,7 +939,16 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
             gen = GeneratedTurn({**gen, "cited_item_ids": []})
             req._cited_items = []
         if outcome == Outcome.ESCALATE:
-            if topic and not _routed_by_playbook(topic, req.playbook):
+            if last_bot is not None and bare_reply(last_bot) == bare_reply(_HANDOFF_TEXT):
+                # #61: the handoff was requested in the last turn. The generator's escalate (with or without a
+                # routing topic) would only repeat it: draft and topic are dropped and the turn goes on, so a
+                # question gets the honest notice (I2/I6).
+                outcome, draft, topic = Outcome.CONTINUE, "", None
+                gen = GeneratedTurn({k: v for k, v in gen.items() if k != "pending_topic"} | {
+                    "outcome": outcome, "cited_item_ids": []})
+            elif topic and not (_ROUTING_RULE.search(_plain(req.playbook or ""))
+                                and _routed_by_playbook(topic, req.playbook)):
+                # Without any routing rule in the playbook, `routing_rule` would name a rule that does not exist.
                 outcome, draft = Outcome.CONTINUE, ""
                 gen = GeneratedTurn({**gen, "outcome": outcome, "cited_item_ids": []})
             else:

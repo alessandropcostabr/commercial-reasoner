@@ -790,6 +790,7 @@ Unidade de ensino (JSON, um arquivo por situação, campos fechados):
   - I7 em código: com um convite de passagem entregue em qualquer ponto do
     histórico visível, `offer` vira o plano factual, salvo `intent=advance`
     declarado no próprio turno.
+  - Logo depois do texto de `escalate` ("Entendi seu pedido."), um `escalate` do gerador (com ou sem tópico de `routing_rule`) vira `continue` sem rascunho nem tópico, e com "?" sai o aviso honesto (C61-37); em qualquer turno v1, `routing_rule` exige uma regra de encaminhamento no playbook, senão o tópico fica `missing_source` (C61-38); a regra de hesitação do prompt de extração vale só diante do convite.
   - A cortesia fixa da ambiguidade (`fallback=ambiguous_reply`) vale sem
     foco e sem "?". Depois do esclarecimento de beneficiário (seção 4), o
     "sim" breve continua `hold` pela regra vigente, com rascunho, para não
