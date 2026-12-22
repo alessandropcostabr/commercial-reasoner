@@ -2,6 +2,13 @@
 
 ## Em revisão
 
+- Qualificação v1, issue #61, follow-up do convite de passagem (ensaio offline da QA sobre `166cd23`):
+  - (I7) Convite de passagem entregue e não aceito não se repete sem nova declaração de avanço, qualquer que seja a resposta (recusa longa, hesitação, mudança de assunto, "ok"). Antes só o "não" breve bloqueava a repetição, e um "ok" ao convite repetido passava o atendimento.
+  - (D2) Só "sim" aceita o convite. O código aceitava qualquer afirmativo do `AFFIRMATIVE` ("ok", "beleza", "pode ser", "claro", "certo", "uhum", "aham", "s", "okay"), mais largo que o D2 escrito.
+  - (D9) Rótulos internos `acceptance` e `refusal` do extrator, fora do wire: aceite ou recusa com outras palavras, adjacente ao convite entregue. O aceite dá `handoff` + `escalate`, mas nunca com "?", "não" na fala, hesitação, confirmação breve, bloqueio ou `fit=fail`. A recusa recebe a instrução de recusa (D8). Sem adjacência, `hold`. Com item ou "?", `inconclusive`, como o `acknowledgement`; nenhum dos três passa pela extração dirigida nem pela conferência.
+  - Hesitação ao convite (frase do `HEDGED` ou o radical "acho que" em qualquer ponto da fala) vira `hold` com a cortesia fixa, qualquer que seja o rótulo.
+  - (C61-15) "Sim" ou "não" breve a item que não é convite reconhecido (convite vago antigo, pergunta, resumo com rótulo errado) é ambiguidade com qualquer rótulo: `hold` com a cortesia fixa, sem rascunho (`fallback=ambiguous_reply`). Antes, com `factual` ou `discovery` e rascunho aprovado, saía `answer` com o texto livre do gerador (já acontecia em `cdf57a5`).
+  - Prompt de extração: os dois rótulos novos e "Hesitação, dúvida ou condição não aceitam nem recusam: inconclusive". Casos C61-29 a C61-36.
 - Qualificação v1, issue #61 (código da errata da seção 6 de `API_QUALIFICATION_V1.md`):
   - (D1) O convite vago "Gostaria de conversar sobre o próximo passo?" sai. O `offer` passa a nomear a passagem: "Quer que eu passe seu atendimento para a secretaria?".
   - (D2) "Sim" ou nova declaração de avanço logo depois desse convite entregue dá `handoff` + `escalate`, sem escrita nem promessa.

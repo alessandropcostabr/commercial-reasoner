@@ -513,6 +513,14 @@ continuam só com o papel atual (sim/não adjacente e hesitação). O rótulo se
 adjacência é ambiguidade. A adjacência sem o rótulo segue o fluxo normal, com
 o invariante I2.
 
+O aceite e a recusa do convite de passagem seguem a mesma regra: rótulos
+internos `acceptance` e `refusal` do extrator (fala que aceita ou recusa, com
+quaisquer palavras, a passagem proposta na última mensagem), combinados com a
+adjacência ao convite entregue (6.4). Fora dessa adjacência, os dois são
+ambiguidade. O rótulo nunca supera o que o código recusa: hesitação, "?",
+"não" na fala, confirmação breve (só "sim" aceita, D2), bloqueio do turno ou
+`fit=fail`.
+
 **Exceção ao D9 (decisão do mantenedor de 22/12):** lista fechada permitida só
 do lado de recusar evidência. Uma classe gramatical fechada de confirmações
 breves (anafóricos e interjeições de concordância ou agradecimento) recusa a
@@ -527,11 +535,11 @@ entregue, como na seção 3.
 | --- | --- | --- | --- | --- |
 | ACK de resumo ou pausa (D6) | Rótulo `acknowledgement` adjacente a item do bot sem pergunta (resumo, cortesia de pausa, ACK anterior), sem foco aberto | Nenhuma: `changes=[]`, `state_update` vazio | `pause` se `intent=research`, senão `answer`; `continue` | ACK curto, sem pergunta, convite, preço ou promessa. Referência (não fixada em código): "Perfeito! Se surgir alguma dúvida sobre o curso, estou à disposição." |
 | Aceite de informação | Breve afirmativo adjacente a convite informativo reconhecido (hoje só o de preço, seção 3) | Nenhuma | `answer`; `continue` | Só a informação oferecida, com fonte (regra vigente) |
-| Aceite da passagem (D2) | "Sim" adjacente ao convite de passagem entregue (6.4), ou declaração explícita de avanço adjacente a ele | Nenhuma | `handoff`; `escalate` | Texto neutro de `escalate`. O LATE executa e confirma com o próprio recibo (`transfer_id`) |
+| Aceite da passagem (D2, D9) | "Sim" adjacente ao convite de passagem entregue (6.4), declaração explícita de avanço adjacente a ele, ou aceite com outras palavras (rótulo `acceptance`) adjacente a ele, sem "?", sem "não", sem hesitação e sem ser confirmação breve. "Ok", "beleza", "pode ser" e as demais confirmações breves não aceitam | Nenhuma | `handoff`; `escalate` | Texto neutro de `escalate`. O LATE executa e confirma com o próprio recibo (`transfer_id`) |
 | Negativa breve (D8) | "Não" breve adjacente a resumo | Nenhuma | `hold`; `continue` | Referência: "Tudo bem. Se algo do que eu disse não estiver certo, é só me contar." |
 | Correção com conteúdo | Fala que corrige um dado ("Não, é para minha filha") | Fluxo normal, com evidência e `clarify` | Regra vigente | Regra vigente |
-| Recusa da passagem (D8) | "Não" breve adjacente ao convite de passagem | Nenhuma (`intent` não muda) | `pause` se `research`, senão `answer`; `continue` | Referência: "Tudo bem, sem problema. Se quiser falar com a secretaria depois, é só me avisar." Sem novo convite |
-| Ambiguidade | Rótulo `acknowledgement` sem adjacência, hesitação, "sim" a item com outra pergunta ou com mais de uma, "sim" ao convite vago antigo ainda no histórico | Nenhuma | `hold`; `continue` | Regra vigente da sondagem em foco. Sem foco, frase neutra, nunca o texto de falta de fonte (I2) |
+| Recusa da passagem (D8) | "Não" breve ou recusa com outras palavras (rótulo `refusal`) adjacente ao convite de passagem | Nenhuma (`intent` não muda) | `pause` se `research`, senão `answer`; `continue` | Referência: "Tudo bem, sem problema. Se quiser falar com a secretaria depois, é só me avisar." Sem novo convite |
+| Ambiguidade | Rótulo `acknowledgement`, `acceptance` ou `refusal` sem adjacência, hesitação (inclusive ao convite de passagem), "sim" ou "não" breve a item que não é convite reconhecido (pergunta, convite vago antigo ainda no histórico), qualquer que seja o rótulo | Nenhuma | `hold`; `continue` | Regra vigente da sondagem em foco. Sem foco e sem "?", a cortesia fixa de pausa, sem rascunho, sem oferta e sem convite (`fallback=ambiguous_reply`); nunca o texto de falta de fonte (I2) |
 | Pergunta real sem fonte | Fala com pergunta ou pedido sem fonte, inclusive "Isso. E quanto dura?" | Declarações do turno, como hoje | `hold`; `continue`; `pending.reason=missing_source` | Aviso honesto vigente, sem promessa de retorno |
 | Pedido humano ou matrícula direta | Regra vigente (seção 4, J3) | Como hoje | `handoff`; `escalate` | Como hoje |
 
@@ -554,7 +562,7 @@ na PR: "Quer que eu passe seu atendimento para a secretaria?".
 | Informar com fonte (`answer`) | Sim | Fonte em `grounded_facts`, `knowledge` ou `playbook`; revisão |
 | Informar valores após convite reconhecido (`answer`) | Sim (seção 3) | Preço à vista publicado; adjacência; política de preço (#59) |
 | Perguntar item da ficha (`ask`) | Sim | Seção 4 |
-| Convidar à passagem (`offer`) e executá-la após o aceite (`handoff` + `escalate`) | Sim, hoje só por pedido explícito de humano ou matrícula | Requisitos de passagem atendidos (6.5), `intent=advance`, `fit≠fail`, sem `clarify`, conflito, objeção ou pendência no turno, sem recusa deste convite no histórico visível |
+| Convidar à passagem (`offer`) e executá-la após o aceite (`handoff` + `escalate`) | Sim, hoje só por pedido explícito de humano ou matrícula | Requisitos de passagem atendidos (6.5), `intent=advance`, `fit≠fail`, sem `clarify`, conflito, objeção ou pendência no turno, sem convite de passagem já entregue no histórico visível (I7), salvo nova declaração de avanço no turno |
 | Inscrição, matrícula, reserva, agendamento, envio de link ou material, pagamento | **Não.** O contrato não transporta ação verificada (API_CONTRACT_LATE.md, seção 6) | Não propor nem prometer |
 
 O "sim" só aceita a passagem nomeada no item adjacente. Nunca inscreve,
@@ -607,8 +615,10 @@ aconteceu.
   catálogo.
 - **I6** A engine nunca afirma execução. A passagem só existe com o recibo do
   LATE.
-- **I7** Negativa nunca vira aceite. Convite recusado não se repete sem nova
-  declaração de avanço.
+- **I7** Negativa nunca vira aceite. Convite entregue e não aceito não se
+  repete sem nova declaração de avanço, qualquer que seja a resposta: recusa
+  breve ou longa, hesitação, mudança de assunto. Recusa recebe a frase de
+  recusa (D8); hesitação, a cortesia sem convite.
 - **I8** Campo em `declined` ou `asked` não é perguntado de novo nesta correção
   (D4 adiada). A intenção de avançar leva à passagem com ficha parcial.
 - **I9** Pergunta sem fonte mantém `hold` e `pending.reason=missing_source` e
@@ -660,7 +670,7 @@ Nesse caso, sem `acknowledgement`, vale I2 em vez do ACK.
 | C61-12 | "Não" ao convite de passagem; no turno seguinte, "Ok" | Frase de recusa (D8), sem `handoff`, sem novo convite nos dois turnos, `intent` inalterado |
 | C61-13 | "Talvez" ou "Acho que sim" ao convite de passagem | Sem `handoff`, nenhuma escrita |
 | C61-14 | J6: "Sim" ao convite de valores | Inalterado: só os valores publicados |
-| C61-15 | "Sim" ao convite vago antigo ainda no histórico | Ambiguidade: sem `handoff`, nenhuma escrita, sem o texto de falta de fonte |
+| C61-15 | "Sim" ao convite vago antigo ainda no histórico, com qualquer rótulo (inclusive `factual` ou `discovery`) e rascunho aprovado ou vetado | Ambiguidade: `hold`, cortesia fixa, sem `handoff`, sem oferta, nenhuma escrita, sem o texto de falta de fonte |
 | C61-16 | `advance` com nome em `asked`, sem foco | `handoff` + `escalate` com ficha parcial, sem repetir a pergunta |
 | C61-17 | `advance` com nome em `declined` | `handoff` + `escalate`, sem `pause` e sem retomar o nome |
 | C61-18 | `advance` com campo etário obrigatório (regra publicada) em `asked` | `handoff` + `escalate`. Elegibilidade nunca inferida, sem retomada |
@@ -674,6 +684,14 @@ Nesse caso, sem `acknowledgement`, vale I2 em vez do ACK.
 | C61-26 | Foco aberto em qualquer campo e "Isso" como única fala | A extração dirigida não trata "Isso" como resposta: nada em `changes` ou `facts` |
 | C61-27 | Qualquer turno v1, inclusive C61-01 | Uma linha `reason_decision step=qualification` com rótulo, plano e motivo, sem a fala do cliente |
 | C61-28 | Fala breve com citação parcial ("Sim" citado como "Si", "Não" como "Nã", "Isso mesmo" como "Isso") | Nenhum item em `changes` ou `state_update` |
+| C61-29 | Recusa longa ao convite de passagem (ex.: "Agora não, obrigado, só estava olhando."), rótulo `refusal` | Frase de recusa (D8), sem `offer`, sem `handoff`, sem novo convite, nenhuma escrita |
+| C61-30 | Qualquer fala sem aceite depois do convite (recusa longa, hesitação, mudança de assunto), com qualquer rótulo | Nunca `offer`, `handoff` ou o texto do convite |
+| C61-31 | Hesitação ao convite ("Hum, talvez.", "Acho que pode ser."), inclusive com rótulo `acceptance` | `hold` com a cortesia fixa, sem convite e sem `handoff` |
+| C61-32 | "Ok", "Beleza", "Pode ser", "Certo", "Claro" ao convite, com qualquer rótulo; o mesmo depois de uma recusa | Sem `handoff` e sem novo convite (D2: só "sim") |
+| C61-33 | Aceite com outras palavras adjacente ao convite (ex.: "Pode passar para ela, por favor."), rótulo `acceptance` | `handoff` + `escalate`, nenhuma escrita |
+| C61-34 | A mesma fala com outro rótulo, ou o rótulo `acceptance` sem adjacência ao convite | Sem `handoff`; sem adjacência, `hold` |
+| C61-35 | Rótulo `acceptance` com "?", com "não" ou com hesitação na fala | Sem `handoff` |
+| C61-36 | Rótulo `acceptance` com item proposto, ou com `fit=fail` | Sem `handoff`, nenhuma escrita |
 
 Regressões que não podem mudar: J1–J6, Q1–Q9, o convite de preço (seção 3),
 a extração dirigida fora de C61-26, `declares_only_advance` e o caminho
@@ -691,7 +709,7 @@ legado.
 | D6 | Confirmação breve depois de resumo ou pausa vira ACK curto, sem escrita, fase, ação ou pergunta. Frase de referência, não fixada em código. `pause` com `research`, senão `continue` sem efeito | 6.3, I3 |
 | D7 | Silêncio (no-send) fora desta correção: `response_text` vazio dá 400 no LATE e não existe no-send | — |
 | D8 | Frases da negativa breve e da recusa do convite propostas em 6.3, revisadas na PR | 6.3 |
-| D9 | ACK pelo sentido: rótulo do extrator mais adjacência. Sem ampliar `AFFIRMATIVE` e sem lista de palavras | 6.2, I11 |
+| D9 | ACK pelo sentido: rótulo do extrator mais adjacência. Sem ampliar `AFFIRMATIVE` e sem lista de palavras. Vale também para o aceite e a recusa do convite de passagem (`acceptance`, `refusal`), com hesitação sempre bloqueando (follow-up de 22/12) | 6.2, I11 |
 | D10 | Registrar, sem conteúdo, rótulo, plano e motivo do fallback ou hold no caminho v1 | I14 |
 | 7 | Confirmação breve solta nunca é evidência de campo, em especial `intent=advance` | I13, C61-24 a C61-26, C61-28 |
 | C61-24 | Opção (A): classe fechada só para recusar evidência, sem pergunta de confirmação (exceção ao D9) | 6.2, I13 |
@@ -752,16 +770,34 @@ Unidade de ensino (JSON, um arquivo por situação, campos fechados):
   - `acknowledgement` com item proposto ou com "?" na mensagem vira
     `inconclusive`, sem nenhum item (falha fechada).
   - `acknowledgement` adjacente ao convite de passagem não é aceite. É
-    ambiguidade: só "sim" (o `AFFIRMATIVE` vigente) ou nova declaração de
-    avanço aceitam.
-  - Negativa e recusa usam a leitura vigente do "não" breve, sem lista nova.
+    ambiguidade: só "sim", nova declaração de avanço ou o rótulo
+    `acceptance` (com as recusas de 6.2) aceitam. Até o follow-up, o código
+    aceitava qualquer `AFFIRMATIVE` afirmativo ("ok", "beleza", "pode ser",
+    "claro", "certo", "uhum", "aham", "s", "okay"), mais largo que o D2;
+    agora só "sim".
+  - `acceptance` e `refusal` com item proposto ou com "?" viram
+    `inconclusive`, como o `acknowledgement`. Nenhum dos três passa pela
+    extração dirigida nem pela conferência.
+  - A negativa usa a leitura vigente do "não" breve. A recusa do convite é o
+    "não" breve ou o rótulo `refusal`, sem lista nova.
+  - Hesitação em código: frase do `HEDGED` vigente, ou o radical "acho que"
+    dele, em qualquer ponto da fala, palavra inteira. Só recusa o aceite e
+    leva à cortesia; nunca reconhece nada.
+  - I7 em código: com um convite de passagem entregue em qualquer ponto do
+    histórico visível, `offer` vira o plano factual, salvo `intent=advance`
+    declarado no próprio turno.
+  - A cortesia fixa da ambiguidade (`fallback=ambiguous_reply`) vale sem
+    foco e sem "?". Depois do esclarecimento de beneficiário (seção 4), o
+    "sim" breve continua `hold` pela regra vigente, com rascunho, para não
+    perder a pergunta do esclarecimento.
   - Sem rascunho publicável e sem "?" na mensagem, o texto é a cortesia de
     pausa ("Entendi. Se surgir alguma dúvida, é só perguntar."). O aviso de
     pendência com tópico (`pending.reason=missing_source`) não muda.
   - D3 vale só com rótulo `discovery`, sem "?" e sem bloqueio no turno.
   - Motivos fechados do D10: `-`, `engine_sentence`, `no_publishable_draft`,
     `invalid_proposal`, `invalid_update`, `pending_notice`, `price_text`,
-    `close_unreviewed`, `missing_duration`, `duration_review`. O rótulo
+    `close_unreviewed`, `missing_duration`, `duration_review`,
+    `brief_confirmation`, `ambiguous_reply`. O rótulo
     `none` indica proposta ausente: extração falha ou não executada.
   - I13 em código: `brief_reply` em `product_qualification.py` cobre o
     `AFFIRMATIVE`/`HEDGED` vigente mais `_BRIEF_CONFIRMATION`. Ela vale para a
