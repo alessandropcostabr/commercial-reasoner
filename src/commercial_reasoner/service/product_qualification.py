@@ -28,6 +28,8 @@ FIT_FIELDS = frozenset({"beneficiary"}).union(*FIT_DIMENSIONS)
 AFFIRMATIVE = frozenset({"sim", "nao", "ok", "okay", "pode ser", "claro", "certo", "beleza",
                          "uhum", "aham", "s", "n"})
 HEDGED = frozenset({"talvez", "acho que sim", "acho que nao", "nao sei", "sei la"})
+# Extractor labels for a brief act on the bot's last delivered sentence (#61): they carry no item.
+BRIEF_ACTS = frozenset({"acknowledgement", "acceptance", "refusal"})
 # Attributes of the person who will study; contact_name is the interlocutor's.
 STUDENT_FIELDS = frozenset({"student_name", "student_age", "age_eligible", "goal", "experience",
                             "schedule_preference"})
@@ -77,6 +79,7 @@ _BRIEF_CONFIRMATION = frozenset({
     "perfeito", "perfeita", "claro", "beleza", "combinado", "correto", "correta", "verdade", "positivo", "otimo",
     "otima", "show", "uhum", "aham", "obrigado", "obrigada", "brigado", "brigada", "obg", "valeu", "grato", "grata",
     "agradeco", "muito",
+    "pode",  # maintainer D2 decision of 22/12: a short yes to the handoff invitation, never field evidence (I13)
 })
 
 
@@ -412,10 +415,11 @@ class TurnProposal(WireModel):
     """Internal untrusted extraction, distinct from the signed callback."""
     changes: list[Change] = Field(max_length=9)
     clear: list[Literal["goal", "experience", "schedule_preference", "class_choice"]] = Field(max_length=4)
-    # `acknowledgement` (#61, internal, never on the wire): confirms or thanks for the bot's last delivered
-    # sentence and declares nothing; the engine adds the adjacency check.
+    # BRIEF_ACTS (#61, internal, never on the wire): `acknowledgement` confirms or thanks for the bot's last
+    # delivered sentence; `acceptance` and `refusal` accept or refuse the handoff invitation it just made. None
+    # declares anything; the engine adds the adjacency check.
     kind: Literal["factual", "discovery", "recommendation", "age_question", "blocked", "inconclusive", "clarify",
-                  "acknowledgement"]
+                  "acknowledgement", "acceptance", "refusal"]
     age_rule: bool
 
     @model_validator(mode="after")

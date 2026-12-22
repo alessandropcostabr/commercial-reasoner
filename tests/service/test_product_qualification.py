@@ -2287,7 +2287,7 @@ def test_v1_the_generator_is_told_to_answer_with_the_published_prices_only_after
     call(_invite_data("Sim"), kind="inconclusive", generate=generate)
     call(_invite_data("Sim", history=[]), kind="inconclusive", generate=generate)
     assert "aceitou o convite para informar os valores" in seen[0]
-    assert "aceitou o convite" not in seen[1]
+    assert len(seen) == 1  # #61 C61-15: without adjacency the yes is an ambiguity with the fixed courtesy, no draft
 
 
 def test_v1_when_no_draft_is_approved_the_accepted_price_invitation_gets_the_fixed_published_price():

@@ -177,11 +177,13 @@ def test_the_notice_still_answers_a_question_without_a_draft():
     assert (r["action"], r["text"]) == ("hold", NO_SAFE_INFO)
 
 
-@pytest.mark.parametrize("kind", ["inconclusive", "discovery"])
-def test_a_yes_to_the_old_vague_invitation_is_ambiguity(kind):  # C61-15
+@pytest.mark.parametrize("supported", [False, True])  # 6.7: any wrong label, with the draft vetoed or approved
+@pytest.mark.parametrize("kind", ["inconclusive", "discovery", "factual", "acceptance", "acknowledgement"])
+def test_a_yes_to_the_old_vague_invitation_is_ambiguity(kind, supported):  # C61-15
     data = full("Sim", intent="advance", history=[{"role": "bot", "text": OLD_INVITE}])
-    r = _turn(data, kind, supported=False)
+    r = _turn(data, kind, supported=supported, draft="Ótimo!")
     assert (r["action"], r["text"], r["changes"], r["state"]) == ("hold", PAUSE, [], NOTHING_WRITTEN)
+    assert r["outcome"] == "continue" and INVITE not in r["text"]
 
 
 # --- Negation (D8) ---------------------------------------------------------------------------------------
@@ -247,6 +249,144 @@ def test_a_refused_invitation_is_acknowledged_and_never_repeated_without_a_new_a
     r = _turn(_invited("Agora quero avançar.", history=history), "discovery", supported=False,
               changes=[{"id": "intent", "op": "set", "value": "advance", "quote": "quero avançar"}])
     assert (r["action"], r["text"]) == ("offer", INVITE)
+
+
+# --- An invitation delivered and not accepted (I7, D8, D9; QA rehearsal of 166cd23) ---------------------------
+
+LONG_REFUSAL = "Agora não, obrigado, só estava olhando."  # fictional paraphrases, not the QA corpus
+ACCEPTANCE = "Pode passar para ela, por favor."
+LATER = [{"role": "bot", "text": "Que bom. " + INVITE}, {"role": "user", "text": LONG_REFUSAL},
+         {"role": "bot", "text": "Tudo bem, sem problema."}]
+
+
+@pytest.mark.parametrize("supported", [True, False])
+def test_a_refusal_in_other_words_gets_the_refusal_act_and_no_new_invitation(supported):  # C61-29
+    r = _turn(_invited(LONG_REFUSAL), "refusal", supported=supported, draft="Tudo bem, sem problema.")
+    assert (r["outcome"], r["changes"], r["state"]) == ("continue", [], NOTHING_WRITTEN)
+    assert r["action"] != "offer" and INVITE not in r["text"] and set(r["acts"]) == {"refusal"}
+    assert r["text"] == ("Tudo bem, sem problema." if supported else PAUSE)
+
+
+@pytest.mark.parametrize("kind", ["discovery", "factual", "inconclusive", "acknowledgement", "blocked"])
+@pytest.mark.parametrize("message", [LONG_REFUSAL, "Hum, talvez.", "Vou pensar.", "A aula tem apostila."])
+def test_whatever_the_customer_says_without_accepting_the_invitation_is_never_repeated(kind, message):  # C61-30
+    for supported in (True, False):
+        r = _turn(_invited(message), kind, supported=supported, draft="Entendi.")
+        assert r["action"] not in {"offer", "handoff"} and r["outcome"] == "continue"
+        assert INVITE not in r["text"] and r["changes"] == []
+
+
+@pytest.mark.parametrize("kind", ["discovery", "inconclusive", "acceptance"])
+@pytest.mark.parametrize("message", ["Hum, talvez.", "Acho que pode ser.", "Talvez, sei lá"])
+def test_a_hesitation_to_the_invitation_gets_a_courtesy_whatever_the_label(kind, message):  # C61-31
+    for supported in (True, False):
+        r = _turn(_invited(message), kind, supported=supported, draft="Entendi. " + INVITE)
+        assert (r["action"], r["text"], r["outcome"], r["changes"]) == ("hold", PAUSE, "continue", [])
+
+
+SHORT_YES = ["Sim", "S", "Ok", "Okay", "Claro", "Certo", "Beleza", "Uhum", "Aham", "Pode", "Pode sim."]
+REPEATED = [{"role": "bot", "text": INVITE}, {"role": "user", "text": LONG_REFUSAL},
+            {"role": "bot", "text": "Tudo bem. " + INVITE}]  # a repeated invitation, as before this fix
+
+
+@pytest.mark.parametrize("message", SHORT_YES)
+@pytest.mark.parametrize("kind", ["inconclusive", "discovery", "factual", "acknowledgement"])
+def test_a_short_clear_yes_right_after_the_invitation_hands_off(message, kind):  # C61-32, D2 decided 22/12
+    r = _turn(_invited(message), kind)
+    assert (r["action"], r["outcome"]) == ("handoff", "escalate")
+    assert r["state"] == NOTHING_WRITTEN and r["changes"] == [] and not r["acts"]
+
+
+@pytest.mark.parametrize("message", SHORT_YES)
+def test_a_short_yes_never_accepts_after_a_refusal_with_a_question_or_with_a_proven_impediment(message):
+    r = _turn(_invited(message, history=REPEATED), "inconclusive", supported=False)  # QA defect 1
+    assert r["action"] not in {"offer", "handoff"} and INVITE not in r["text"]
+    r = _turn(_invited(message.rstrip(".") + "?"), "factual", supported=False)
+    assert r["action"] != "handoff" and r["outcome"] == "continue"
+    data = _invited(message)
+    data["qualification"]["fit"] = "fail"
+    data["qualification"]["fields"].insert(2, {"id": "age_eligible", "phase": "identificar", "required": True})
+    data["qualification"]["known"].append({"id": "age_eligible", "value": False, "source": "customer"})
+    assert _turn(data, "discovery", supported=False)["action"] != "handoff"
+
+
+@pytest.mark.parametrize("message", ["Pode ser", "Talvez", "Acho que sim", "Acho que pode ser", "Não sei",
+                                     "Sei lá", "Ok, obrigado"])
+@pytest.mark.parametrize("kind", ["acceptance", "acknowledgement", "inconclusive", "factual"])
+def test_pode_ser_a_hedge_or_another_brief_confirmation_never_accepts(message, kind):  # C61-32
+    r = _turn(_invited(message), kind, supported=False)
+    assert r["action"] not in {"offer", "handoff"} and r["outcome"] == "continue" and r["changes"] == []
+    assert INVITE not in r["text"]
+
+
+def test_a_short_yes_is_still_never_field_evidence():  # I13 unchanged by D2
+    for word in ("Ok", "Beleza", "Pode", "Pode sim"):
+        r = _turn(_intent_asked(word), "discovery", changes=[{"id": "intent", "op": "set", "value": "advance",
+                                                              "quote": word}])
+        assert r["changes"] == [] and r["action"] != "offer"
+
+
+@pytest.mark.parametrize("message", [ACCEPTANCE, "Sim, pode encaminhar.", "Quero falar com a secretaria, sim."])
+def test_an_acceptance_in_other_words_right_after_the_invitation_hands_off(message):  # C61-33
+    r = _turn(_invited(message), "acceptance")
+    assert (r["action"], r["outcome"]) == ("handoff", "escalate")
+    assert r["state"] == NOTHING_WRITTEN and r["changes"] == [] and not r["acts"]
+
+
+def test_the_same_words_with_another_label_or_without_adjacency_hand_off_nothing():  # C61-34, D9
+    for kind in ("discovery", "factual", "inconclusive", "acknowledgement"):
+        r = _turn(_invited(ACCEPTANCE), kind, supported=False)
+        assert r["action"] not in {"offer", "handoff"} and INVITE not in r["text"]
+    for history in (LATER, [{"role": "bot", "text": OLD_INVITE}], [{"role": "bot", "text": SUMMARY}]):
+        r = _turn(_invited(ACCEPTANCE, history=history), "acceptance", supported=False)
+        assert (r["action"], r["outcome"]) == ("hold", "continue") and INVITE not in r["text"]
+
+
+@pytest.mark.parametrize("message", [ACCEPTANCE + " Tem estacionamento?", "Não precisa passar.",
+                                     "Pode passar, mas acho que não agora."])
+def test_an_acceptance_label_with_a_question_a_no_or_a_hedge_never_hands_off(message):  # C61-35
+    r = _turn(_invited(message), "acceptance", supported=False)
+    assert r["action"] not in {"offer", "handoff"} and r["outcome"] == "continue"
+
+
+def test_an_acceptance_with_items_or_with_a_proven_impediment_never_hands_off():  # C61-36, I13, 249cfd3
+    goal = {"kind": "goal", "value": "mudar de área", "source": "customer", "quote": "Pode passar"}
+    r = _turn(_invited(ACCEPTANCE), "acceptance", facts=[goal], supported=False)
+    assert r["action"] != "handoff" and r["state"] == NOTHING_WRITTEN
+    data = _invited(ACCEPTANCE)
+    data["qualification"]["fit"] = "fail"
+    data["qualification"]["fields"].insert(2, {"id": "age_eligible", "phase": "identificar", "required": True})
+    data["qualification"]["known"].append({"id": "age_eligible", "value": False, "source": "customer"})
+    assert _turn(data, "acceptance", supported=False)["action"] != "handoff"
+
+
+@pytest.mark.parametrize("message", ["Pode", "Sim", "Ok"])
+def test_a_short_yes_whose_acceptance_label_carries_an_item_never_hands_off(message):  # C61-36, Codex P2 on #72
+    goal = {"kind": "goal", "value": "mudar de área", "source": "customer", "quote": message}
+    r = _turn(_invited(message), "acceptance", facts=[goal], supported=False)
+    assert r["action"] != "handoff" and r["outcome"] == "continue" and r["state"] == NOTHING_WRITTEN
+
+
+def test_acceptance_and_refusal_through_the_real_code_skip_the_directed_look_and_the_proof(monkeypatch):
+    for label, message, action in (("acceptance", ACCEPTANCE, "handoff"), ("refusal", LONG_REFUSAL, "answer")):
+        data = _invited(message)
+        data["qualification"]["known"] = [k for k in data["qualification"]["known"] if k["id"] != "contact_name"]
+        data["qualification"]["asked"] = ["contact_name"]
+        extract = json.dumps({"facts": [], "changes": [], "clear": [], "kind": label, "age_rule": False})
+        calls = _scripted(monkeypatch, [extract, _draft("Tudo bem, sem problema."),
+                                        '{"supported":true,"asks_goal":false}'])
+        out = json.loads(serialize(reason(ReasonRequest.model_validate(data), llm.llm_generate, llm.llm_verify,
+                                          llm.llm_extract)))
+        assert out["qualification_update"]["action"] == action and INVITE not in out["response_text"]
+        assert len(calls) == (1 if label == "acceptance" else 3)  # no directed look and no proof
+
+
+def test_the_extraction_prompt_carries_the_acceptance_and_refusal_labels():
+    extraction = " ".join(llm._QUALIFICATION_EXTRACTION.split())
+    assert "acceptance, refusal)" in extraction
+    assert "a passagem do atendimento para a secretaria que a última mensagem do atendente propôs: acceptance" in (
+        extraction)
+    assert "Hesitação, dúvida ou condição não aceitam nem recusam: inconclusive" in extraction
 
 
 # --- Advance with a record gap (D3, D5) ----------------------------------------------------------------------

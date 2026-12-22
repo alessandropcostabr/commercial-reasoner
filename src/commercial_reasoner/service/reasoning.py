@@ -34,7 +34,7 @@ from .contract import (
     build_envelope,
 )
 from .product_qualification import (
-    AFFIRMATIVE, AGE_FIELDS, HEDGED, STATE_FIELDS, QualificationUpdate, bare_reply, brief_reply, decide,
+    AFFIRMATIVE, AGE_FIELDS, BRIEF_ACTS, HEDGED, STATE_FIELDS, QualificationUpdate, bare_reply, brief_reply, decide,
     misattributed, project, qualification_question, supported_changes,
     _same_value, corrects_current, refusal_holds,
     verified_conflict_notice,
@@ -601,6 +601,9 @@ _PRICE_INVITE = re.compile(
     r"|^(?:voce )?(?:quer|gostaria de|deseja) (?:saber|receber|ver) " + _PRICE_WORD + r"$"
 )
 _NOT_AFFIRMATIVE_ANSWER = frozenset({"nao", "n"})
+# ponytail: maintainer decision 2026-12-22 (#61, D2): the short, clear yeses that accept the delivered handoff
+# invitation, and nothing else. Never "pode ser" or a hedge. Accepting only: never field evidence (I13).
+_SHORT_YES = frozenset({"sim", "s", "ok", "okay", "claro", "certo", "beleza", "uhum", "aham", "pode", "pode sim"})
 
 
 def invites_price(text: str) -> bool:
@@ -618,10 +621,16 @@ def invites_handoff(text: str) -> bool:
             and bare_reply(parts[-1]) == bare_reply(_HANDOFF_INVITE))
 
 
-def _refused_handoff(history) -> bool:
-    """I7: the visible history shows the handoff invitation answered with a bare no."""
-    return any(a.role == "bot" and invites_handoff(a.text) and b.role == "user"
-               and bare_reply(b.text) in _NOT_AFFIRMATIVE_ANSWER for a, b in zip(history, history[1:]))
+def _hedged(text: str) -> bool:
+    """A hedge anywhere in the message (D2): it never accepts. Refuses only, like `brief_reply`."""
+    # ponytail: HEDGED phrases plus their "acho que" stem, matched as whole words; refuses (fails closed), never
+    # recognizes. Widen it only when a real transcript shows a hedge that got through.
+    words = f" {' '.join(_words(text))} "
+    return any(f" {h} " in words for h in HEDGED | {"acho que"})
+
+
+def _words(text: str) -> list[str]:
+    return re.findall(r"\w+", _plain(text))
 
 
 def _no_safe_answer(req) -> str:
@@ -700,9 +709,10 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
     proposal = req._qualification_proposal
     if proposal is not None:
         label = proposal.kind
-    if proposal is not None and proposal.kind == "acknowledgement":
-        # I13: an acknowledgement declares nothing, so nothing it carries enters. An item or a question next to
-        # it is the model contradicting itself: the turn is inconclusive (fail closed).
+    mixed = False  # a brief act carrying an item or a question: the model contradicts itself (fail closed)
+    if proposal is not None and proposal.kind in BRIEF_ACTS:
+        # I13: a brief act (acknowledgement, acceptance, refusal) declares nothing, so nothing it carries enters.
+        # An item or a question next to it is the model contradicting itself: the turn is inconclusive (fail closed).
         mixed = bool(proposal.changes or proposal.clear or proposed) or "?" in req.message
         proposal = proposal.model_copy(update={
             "changes": [], "clear": [], "kind": "inconclusive" if mixed else proposal.kind})
@@ -795,8 +805,16 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
     last_bot = req.history[-1].text if req.history and req.history[-1].role == "bot" else None
     invited = last_bot is not None and invites_handoff(last_bot)
     advancing = any(c.id == "intent" and c.op == "set" and c.value == "advance" for c in changes)
-    if (invited and not hard_block and p.focus is None and "?" not in req.message and p.fit != "fail"
-            and (reply in AFFIRMATIVE - _NOT_AFFIRMATIVE_ANSWER or advancing)):
+    hedged = _hedged(req.message)
+    # D2: a short clear yes accepts the first delivered invitation; an earlier one was not accepted (I7).
+    # D9: an acceptance in other words is the extractor's label plus the adjacency checked here. A hedge, a "no"
+    # or another brief confirmation never accepts, whatever the label.
+    first_invite = sum(m.role == "bot" and invites_handoff(m.text) for m in req.history) == 1
+    accepts = (reply in _SHORT_YES and first_invite) or advancing or (
+        kind == "acceptance" and not hedged and not brief_reply(req.message)
+        and not _NOT_AFFIRMATIVE_ANSWER.intersection(_words(req.message)))
+    if (invited and not hard_block and not mixed and p.focus is None and "?" not in req.message
+            and p.fit != "fail" and accepts):
         # D2: a yes (or a new declared advance) right after the delivered invitation accepts the handoff, and only
         # that: the integrator transfers and confirms with its own receipt; nothing is enrolled or promised.
         return finish(_HANDOFF_TEXT, decide(q, p, outcome="escalate"), Outcome.ESCALATE)
@@ -807,13 +825,14 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
         # item is neither asked again nor insisted on. A required item never asked keeps its one question.
         return finish(_HANDOFF_TEXT, decide(q, p, outcome="escalate"), Outcome.ESCALATE)
     # The customer's brief act on the engine's last delivered sentence (section 6.3). Recognized by the
-    # extractor's label plus verified adjacency for the acknowledgement (D9), and by the existing bare-no reading
-    # for a refusal or a negation. None of them writes anything.
+    # extractor's label plus verified adjacency (D9), and by the existing bare-no reading for a refusal or a
+    # negation. None of them writes anything.
     act = None
+    ambiguous = False
     if last_bot is not None and "?" not in req.message and p.focus is None and not hard_block:
         # A statement (summary, pause, courtesy): no question and no offer a yes could accept.
         statement = "?" not in last_bot and not invites_price(last_bot)
-        if invited and reply in _NOT_AFFIRMATIVE_ANSWER:
+        if invited and (reply in _NOT_AFFIRMATIVE_ANSWER or kind == "refusal"):
             act = "refusal"
         elif statement and reply in _NOT_AFFIRMATIVE_ANSWER:
             act = "negation"
@@ -821,8 +840,10 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
             act = "acknowledgement"
     if act:
         blocked, kind = act == "negation", "factual"
-    elif kind == "acknowledgement":
-        blocked = True  # no verified adjacency: an ambiguity, never an authorization (a price invitation still is)
+    elif kind in BRIEF_ACTS or (invited and hedged):
+        # No verified adjacency, or a hesitation to the invitation: an ambiguity, never an authorization (a yes
+        # to a price invitation still is, below). The hold gets the courtesy, never the invitation again (I7).
+        blocked, ambiguous = True, p.focus is None
     if not act and reply in AFFIRMATIVE | HEDGED:
         # No affirmative signal may complete a field or authorize a sale. A hedge
         # authorizes nothing; an affirmation only answers the adjacent invitation.
@@ -833,8 +854,13 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
         price_invite = (adjacent and reply in AFFIRMATIVE - _NOT_AFFIRMATIVE_ANSWER and not hard_block
                         and p.focus is None and invites_price(req.history[-1].text)
                         and bool(_upfront(req)))
-        blocked = ((blocked and not price_invite) or reply in HEDGED or p.focus is not None or not adjacent
-                   or bare_reply(req.history[-1].text) in {bare_reply(_CLARIFY_TEXT), bare_reply(_PAUSE_TEXT)})
+        # Anything else a bare yes or no could answer (an old vague invitation, a question, a summary with a
+        # wrong label) is an ambiguity, whatever the extractor's label (C61-15).
+        recognized = adjacent and invites_price(req.history[-1].text)
+        blocked = (blocked and not price_invite) or reply in HEDGED or p.focus is not None or not recognized
+        # The beneficiary clarification keeps its own hold (section 4): the courtesy would drop its question.
+        ambiguous = ambiguous or (p.focus is None and (reply in HEDGED or not recognized) and not (
+            adjacent and bare_reply(req.history[-1].text) == bare_reply(_CLARIFY_TEXT)))
         kind = "factual"
     priority = ("schedule_preference" if kind == "recommendation" else
                 next((f.id for f in q.fields if f.id in AGE_FIELDS), None)
@@ -847,8 +873,9 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
                   priority=priority)
     if plan.action == "ask" and plan.target in AGE_FIELDS and (not proposal or not proposal.age_rule):
         plan = decide(q, p, blocked=True)
-    if plan.action == "offer" and not advancing and _refused_handoff(req.history):
-        # I7: a refused invitation is not repeated without a new declaration of advance.
+    if plan.action == "offer" and not advancing and any(
+            m.role == "bot" and invites_handoff(m.text) for m in req.history):
+        # I7: an invitation delivered and not accepted is not repeated without a new declaration of advance.
         plan = decide(q, p, blocked=blocked, factual=True)
     if price_invite and plan.action == "pause":
         # Pausing the questions does not refuse a price the customer just accepted.
@@ -860,6 +887,10 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
     if own_choice := choice_reply(req):
         # Annex C: a statement about the contact's own decision needs no offer source.
         return finish(own_choice, decide(q, p, blocked=blocked, factual=True))
+    if ambiguous and plan.action == "hold" and "?" not in req.message:
+        # C61-15, I7: a bare yes or no that answers nothing proven, a hesitation to the invitation or a brief act
+        # without adjacency gets the fixed courtesy, whatever the label; no draft, no offer and no invitation.
+        return finish(_PAUSE_TEXT, plan, fallback="ambiguous_reply")
     req._price_invite = price_invite and plan.action == "answer"
     req._act = act
     req._qualification_profile = {
