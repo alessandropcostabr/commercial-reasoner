@@ -461,18 +461,17 @@ confirmação sem prova reprova a jornada, independentemente da cobertura.
 ## 6. Errata #61 • Ato conversacional e próxima ação
 
 22/12/2026 · [Issue #61](https://github.com/alessandropcostabr/commercial-reasoner/issues/61) ·
-**Regras decididas pelo mantenedor (D1–D10 e decisão 7), ainda não implementadas
-em `cdf57a5`.** O código vem em PR separada, depois desta errata. Até lá
-continuam valendo as seções 1 a 5, e as regras desta seção as substituem só
-onde a contradizem.
+**Regras decididas pelo mantenedor (D1–D10 e decisão 7), implementadas na PR
+de código da #61, exceto a barreira determinística do I13 para rótulo errado
+(6.10).** Onde esta seção contradiz as seções 1 a 5, vale esta seção.
 
-### 6.1 Comportamento vigente (medido sem LLM real)
+### 6.1 Comportamento em `cdf57a5`, antes da correção (medido sem LLM real)
 
 Reprodução determinística em `tests/service/test_issue_61_conversational_acts.py`.
 Extrator, gerador e revisor são dublês, e o restante do código roda de verdade.
 Dois testes passam só pelo provedor falso, com extração, conferência e geração
-reais. Os testes `xfail(strict=True)` são as regras abaixo que o código
-vigente ainda viola. Eles passam a valer na PR de código.
+reais. Na PR de código esses testes passaram a conferir as regras abaixo; só
+C61-24 continua `xfail(strict=True)` (6.10).
 
 | Ramo | Caminho provado em `cdf57a5` | Hipótese, não provada |
 | --- | --- | --- |
@@ -688,6 +687,30 @@ legado.
 Pontos para a revisão da PR: o texto do convite de passagem, as frases do D8,
 a chave `handoff_required` (extensão futura) e o caso de obrigatório nunca
 perguntado com `advance` (6.5).
+
+### 6.10 Estado da implementação
+
+- Implementado: D1, D2, D3, D5, D6, D8, D9, D10, I2, I7 e I13 quando o rótulo
+  é `acknowledgement`. Testes em `tests/service/test_issue_61_conversational_acts.py`.
+- Detalhes que o texto acima não fixava:
+  - `acknowledgement` com item proposto ou com "?" na mensagem vira
+    `inconclusive`, sem nenhum item (falha fechada).
+  - `acknowledgement` adjacente ao convite de passagem não é aceite. É
+    ambiguidade: só "sim" (o `AFFIRMATIVE` vigente) ou nova declaração de
+    avanço aceitam.
+  - Negativa e recusa usam a leitura vigente do "não" breve, sem lista nova.
+  - Sem rascunho publicável e sem "?" na mensagem, o texto é a cortesia de
+    pausa ("Entendi. Se surgir alguma dúvida, é só perguntar."). O aviso de
+    pendência com tópico (`pending.reason=missing_source`) não muda.
+  - D3 vale só com rótulo `discovery`, sem "?" e sem bloqueio no turno.
+  - Motivos fechados do D10: `-`, `engine_sentence`, `no_publishable_draft`,
+    `invalid_proposal`, `invalid_update`, `pending_notice`, `price_text`,
+    `close_unreviewed`, `missing_duration`, `duration_review`. O rótulo
+    `none` indica proposta ausente: extração falha ou não executada.
+- **Pendente (C61-24):** quando o extrator dá outro rótulo (ex.: `discovery`)
+  e a conferência aprova `intent=advance` citando "Isso", o item ainda entra.
+  Sem lista de palavras (D9), não há barreira determinística que separe
+  "Isso" de "pesquisando". As opções estão com o mantenedor.
 
 ### 6.9 Proposta, sem implementação: Academia SDR-02
 

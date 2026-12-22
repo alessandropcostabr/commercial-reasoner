@@ -389,7 +389,10 @@ class TurnProposal(WireModel):
     """Internal untrusted extraction, distinct from the signed callback."""
     changes: list[Change] = Field(max_length=9)
     clear: list[Literal["goal", "experience", "schedule_preference", "class_choice"]] = Field(max_length=4)
-    kind: Literal["factual", "discovery", "recommendation", "age_question", "blocked", "inconclusive", "clarify"]
+    # `acknowledgement` (#61, internal, never on the wire): confirms or thanks for the bot's last delivered
+    # sentence and declares nothing; the engine adds the adjacency check.
+    kind: Literal["factual", "discovery", "recommendation", "age_question", "blocked", "inconclusive", "clarify",
+                  "acknowledgement"]
     age_rule: bool
 
     @model_validator(mode="after")

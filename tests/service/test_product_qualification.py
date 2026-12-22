@@ -1356,7 +1356,7 @@ def test_v1_verified_age_conflict_blocks_the_dependent_offer_with_a_notice():
     out = run(_closer_profile(message), kind="discovery", changes=[
         {"id": "student_age", "op": "set", "value": 15, "quote": message}])
     assert out["qualification_update"]["changes"] == []
-    assert "próximo passo" not in out["response_text"]
+    assert "secretaria" not in out["response_text"]  # #61 D1: the invitation names the handoff
     _notice(out, "idade")
 
 
@@ -1616,7 +1616,7 @@ def test_v1_a_doubt_without_question_mark_is_never_turned_into_an_invitation(mon
     # No fixed rule maps "quero avançar" to an offer: a pointed doubt in the same utterance stays a doubt.
     out = _advance_turn(monkeypatch, "Quero avançar, me diz o preço.", kind, kind_ok)
     assert out["qualification_update"]["action"] != "offer"
-    assert "próximo passo" not in out["response_text"]
+    assert "secretaria" not in out["response_text"]  # #61 D1: the invitation names the handoff
 
 
 def test_v1_generation_prompt_tells_the_model_not_to_ask_anything_only_on_the_v1_path():
@@ -1820,9 +1820,11 @@ def test_v1_pause_without_a_draft_delivers_the_fixed_text_and_keeps_pause(drafts
     assert [c["id"] for c in out["qualification_update"]["changes"]] == ["beneficiary", "intent"]
 
 
+# #61 I2 (decided): a message without a question gets the courtesy whatever the label, so the former
+# ("factual", RESEARCH) case is now covered by C61-01 in test_issue_61_conversational_acts.py.
 @pytest.mark.parametrize("name,message,kind,drafts", [
     ("question", "É para mim. Estou só pesquisando. Quanto dura?", "discovery", [("",), ("",)]),
-    ("factual", RESEARCH, "factual", [("",), ("",)]),
+    ("factual", "É para mim. Estou só pesquisando. Quanto custa?", "factual", [("",), ("",)]),
     ("pending to a question", "É para mim. Estou só pesquisando. Quanto dura?", "discovery", [("Ok.", "a duração")] * 2),
 ])
 def test_v1_pause_fixed_text_never_covers_a_question_or_a_pending(name, message, kind, drafts):
@@ -2353,7 +2355,7 @@ def test_v1_a_vetoed_offer_after_a_declaration_delivers_only_the_fixed_invitatio
     # Real model (Q4.2): "Gostei. Quero avançar." with a complete record; both drafts vetoed.
     out = call(full("Gostei. Quero avançar.", intent="advance"), kind="discovery", draft="Texto vetado.", review=False)
     update = out["qualification_update"]
-    assert update["action"] == "offer" and out["response_text"] == "Gostaria de conversar sobre o próximo passo?"
+    assert update["action"] == "offer" and out["response_text"] == "Quer que eu passe seu atendimento para a secretaria?"
     assert "vetado" not in out["response_text"]
 
 
@@ -2366,7 +2368,7 @@ def test_v1_a_vetoed_offer_with_a_pending_or_in_another_kind_stays_hold():
     out = call(full("Quero avançar. Quanto dura o curso?", intent="advance"), kind="factual", draft="", pending="duração")
     assert out["qualification_update"]["action"] == "hold"
     out = call(full("Gostei. Quero avançar.", intent="advance"), kind="factual", draft="Texto vetado.", review=False)
-    assert "vetado" not in out["response_text"] and out["response_text"] != "Gostaria de conversar sobre o próximo passo?"
+    assert "vetado" not in out["response_text"] and "secretaria" not in out["response_text"]
 
 
 def test_v1_a_yes_after_our_own_offer_invitation_is_still_a_hold_with_an_inconclusive_extraction():
