@@ -2,8 +2,7 @@
 
 The extractor, the generator and the reviewer are deterministic doubles, so each test pins one code path, never
 what the real model would answer; the `_scripted` tests replace only the provider. Fictional data only; the
-2026-12-22 journey is a sanitized paraphrase. The only `xfail(strict=True)` left is C61-24 (I13 against a wrong
-label), whose deterministic barrier waits for the maintainer.
+2026-12-22 journey is a sanitized paraphrase.
 """
 import json
 import logging
@@ -322,13 +321,42 @@ def test_7_labelled_as_acknowledgement_the_confirmation_never_enters(word):
     assert (r["action"], r["changes"], r["state"]) == ("hold", [], NOTHING_WRITTEN)
 
 
-@pytest.mark.xfail(strict=True, reason="C61-24, I13: with a wrong label only a deterministic barrier helps; "
-                                       "its design waits for the maintainer (no word list, D9)")
 @pytest.mark.parametrize("word", ["Isso", "Isso mesmo", "Exatamente", "Obrigado"])
-def test_7_errata_a_bare_confirmation_never_enters_changes(word):
+def test_7_a_bare_confirmation_never_enters_changes_whatever_the_label(word):  # C61-24
+    # The closed class only refuses evidence (maintainer, 2026-12-22): the turn is a short courtesy, no question,
+    # the field is not asked again and no draft can restate the refused value.
     r = _turn(_intent_asked(word), "discovery",
               changes=[{"id": "intent", "op": "set", "value": "advance", "quote": word}])
-    assert r["changes"] == []
+    assert (r["action"], r["text"], r["changes"], r["state"]) == ("hold", PAUSE, [], NOTHING_WRITTEN)
+    assert not r["acts"]  # nothing generated, and the class never recognizes an acknowledgement
+
+
+@pytest.mark.parametrize("message,quote", [("Sim", "Si"), ("Isso mesmo", "Isso"), ("Obrigado!", "Obrigado"),
+                                           ("Não", "Nã")])
+def test_7_a_partial_quote_of_a_brief_message_is_refused_too(message, quote):  # C61-28
+    r = _turn(_intent_asked(message), "discovery",
+              changes=[{"id": "intent", "op": "set", "value": "advance", "quote": quote}],
+              facts=[{"kind": "goal", "value": "fazer faculdade", "source": "customer", "quote": quote}])
+    assert r["changes"] == [] and r["state"] == NOTHING_WRITTEN and r["action"] == "hold"
+
+
+def test_7_same_refusal_through_the_real_extraction_and_proof_code(monkeypatch):
+    extract = json.dumps({"facts": [], "changes": [{"id": "intent", "op": "set", "value": "advance", "quote": "Isso"}],
+                          "clear": [], "kind": "discovery", "age_rule": False})
+    calls = _scripted(monkeypatch, [extract, '{"rejected":[],"kind_ok":true}'])  # the proof approves
+    out = json.loads(serialize(reason(ReasonRequest.model_validate(_intent_asked("Isso")),
+                                      llm.llm_generate, llm.llm_verify, llm.llm_extract)))
+    assert out["qualification_update"]["changes"] == [] and out["response_text"] == PAUSE
+    assert len(calls) == 2  # no directed look for a brief message, no generation
+
+
+def test_7_a_declaration_with_content_still_counts():
+    r = _turn(_intent_asked("Quero avançar"), "discovery",
+              changes=[{"id": "intent", "op": "set", "value": "advance", "quote": "Quero avançar"}])
+    assert [c["quote"] for c in r["changes"]] == ["Quero avançar"]
+    r = _turn(_intent_asked("Isso, quero avançar"), "discovery",
+              changes=[{"id": "intent", "op": "set", "value": "advance", "quote": "quero avançar"}])
+    assert [c["quote"] for c in r["changes"]] == ["quero avançar"]
 
 
 # --- D10 (I14): the v1 decision is logged without content ------------------------------------------------

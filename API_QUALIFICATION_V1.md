@@ -462,16 +462,16 @@ confirmação sem prova reprova a jornada, independentemente da cobertura.
 
 22/12/2026 · [Issue #61](https://github.com/alessandropcostabr/commercial-reasoner/issues/61) ·
 **Regras decididas pelo mantenedor (D1–D10 e decisão 7), implementadas na PR
-de código da #61, exceto a barreira determinística do I13 para rótulo errado
-(6.10).** Onde esta seção contradiz as seções 1 a 5, vale esta seção.
+de código da #61 (6.10).** Onde esta seção contradiz as seções 1 a 5, vale
+esta seção.
 
 ### 6.1 Comportamento em `cdf57a5`, antes da correção (medido sem LLM real)
 
 Reprodução determinística em `tests/service/test_issue_61_conversational_acts.py`.
 Extrator, gerador e revisor são dublês, e o restante do código roda de verdade.
 Dois testes passam só pelo provedor falso, com extração, conferência e geração
-reais. Na PR de código esses testes passaram a conferir as regras abaixo; só
-C61-24 continua `xfail(strict=True)` (6.10).
+reais. Na PR de código esses testes passaram a conferir as regras abaixo, sem
+nenhum `xfail` restante.
 
 | Ramo | Caminho provado em `cdf57a5` | Hipótese, não provada |
 | --- | --- | --- |
@@ -512,6 +512,11 @@ declara dado nem pede nada), combinado com a adjacência verificada em código.
 continuam só com o papel atual (sim/não adjacente e hesitação). O rótulo sem
 adjacência é ambiguidade. A adjacência sem o rótulo segue o fluxo normal, com
 o invariante I2.
+
+**Exceção ao D9 (decisão do mantenedor de 22/12):** lista fechada permitida só
+do lado de recusar evidência. Uma classe gramatical fechada de confirmações
+breves (anafóricos e interjeições de concordância ou agradecimento) recusa a
+fala e a citação como evidência de campo (I13). Ela nunca reconhece o ACK.
 
 ### 6.3 Matriz de atos × ações
 
@@ -618,9 +623,14 @@ aconteceu.
   "obrigado", "certo" e equivalentes pelo sentido) nunca é evidência de campo
   da ficha, em especial `intent=advance`, nem na primeira extração nem na
   extração dirigida. O CR não emite essa citação em `changes` nem em
-  `state_update`, mesmo que a conferência aprove. Mecanismo: rótulo
-  `acknowledgement` descarta os itens do turno, os prompts de extração e de
-  conferência proíbem o item, e a guarda em código fica sem lista de palavras.
+  `state_update`, mesmo que a conferência aprove. Mecanismo: o rótulo
+  `acknowledgement` descarta os itens do turno, e os prompts de extração e de
+  conferência proíbem o item. Em código, a classe fechada da exceção ao D9
+  (6.2) recusa o item quando a **fala inteira** do cliente ou a citação é uma
+  confirmação breve. Uma citação parcial de fala breve ("Si" de "Sim")
+  também é recusada. O turno responde com a cortesia curta, sem pergunta e
+  sem repetir a pergunta do campo. Nunca se pergunta de novo "quer seguir ou
+  está pesquisando?".
 - **I14 (D10)** Todo turno v1 registra uma linha `reason_decision` com
   `step=qualification` e `decision=label=<kind> plan=<action> fallback=<motivo|->`.
   Sem mensagem, citação, valor ou texto. O motivo é um identificador fechado
@@ -663,6 +673,7 @@ Nesse caso, sem `acknowledgement`, vale I2 em vez do ACK.
 | C61-25 | Mesmo contexto: "Sim" ou "Certo" | Inalterado: item recusado (regressão da barreira vigente) |
 | C61-26 | Foco aberto em qualquer campo e "Isso" como única fala | A extração dirigida não trata "Isso" como resposta: nada em `changes` ou `facts` |
 | C61-27 | Qualquer turno v1, inclusive C61-01 | Uma linha `reason_decision step=qualification` com rótulo, plano e motivo, sem a fala do cliente |
+| C61-28 | Fala breve com citação parcial ("Sim" citado como "Si", "Não" como "Nã", "Isso mesmo" como "Isso") | Nenhum item em `changes` ou `state_update` |
 
 Regressões que não podem mudar: J1–J6, Q1–Q9, o convite de preço (seção 3),
 a extração dirigida fora de C61-26, `declares_only_advance` e o caminho
@@ -682,35 +693,12 @@ legado.
 | D8 | Frases da negativa breve e da recusa do convite propostas em 6.3, revisadas na PR | 6.3 |
 | D9 | ACK pelo sentido: rótulo do extrator mais adjacência. Sem ampliar `AFFIRMATIVE` e sem lista de palavras | 6.2, I11 |
 | D10 | Registrar, sem conteúdo, rótulo, plano e motivo do fallback ou hold no caminho v1 | I14 |
-| 7 | Confirmação breve solta nunca é evidência de campo, em especial `intent=advance` | I13, C61-24 a C61-26 |
+| 7 | Confirmação breve solta nunca é evidência de campo, em especial `intent=advance` | I13, C61-24 a C61-26, C61-28 |
+| C61-24 | Opção (A): classe fechada só para recusar evidência, sem pergunta de confirmação (exceção ao D9) | 6.2, I13 |
 
 Pontos para a revisão da PR: o texto do convite de passagem, as frases do D8,
 a chave `handoff_required` (extensão futura) e o caso de obrigatório nunca
 perguntado com `advance` (6.5).
-
-### 6.10 Estado da implementação
-
-- Implementado: D1, D2, D3, D5, D6, D8, D9, D10, I2, I7 e I13 quando o rótulo
-  é `acknowledgement`. Testes em `tests/service/test_issue_61_conversational_acts.py`.
-- Detalhes que o texto acima não fixava:
-  - `acknowledgement` com item proposto ou com "?" na mensagem vira
-    `inconclusive`, sem nenhum item (falha fechada).
-  - `acknowledgement` adjacente ao convite de passagem não é aceite. É
-    ambiguidade: só "sim" (o `AFFIRMATIVE` vigente) ou nova declaração de
-    avanço aceitam.
-  - Negativa e recusa usam a leitura vigente do "não" breve, sem lista nova.
-  - Sem rascunho publicável e sem "?" na mensagem, o texto é a cortesia de
-    pausa ("Entendi. Se surgir alguma dúvida, é só perguntar."). O aviso de
-    pendência com tópico (`pending.reason=missing_source`) não muda.
-  - D3 vale só com rótulo `discovery`, sem "?" e sem bloqueio no turno.
-  - Motivos fechados do D10: `-`, `engine_sentence`, `no_publishable_draft`,
-    `invalid_proposal`, `invalid_update`, `pending_notice`, `price_text`,
-    `close_unreviewed`, `missing_duration`, `duration_review`. O rótulo
-    `none` indica proposta ausente: extração falha ou não executada.
-- **Pendente (C61-24):** quando o extrator dá outro rótulo (ex.: `discovery`)
-  e a conferência aprova `intent=advance` citando "Isso", o item ainda entra.
-  Sem lista de palavras (D9), não há barreira determinística que separe
-  "Isso" de "pesquisando". As opções estão com o mantenedor.
 
 ### 6.9 Proposta, sem implementação: Academia SDR-02
 
@@ -754,3 +742,39 @@ Unidade de ensino (JSON, um arquivo por situação, campos fechados):
 - **Medida antes de crescer:** baseline sem academia no mesmo par
   modelo/revisão, depois com ela, com tokens por papel, custo, vetos e holds
   indevidos.
+
+### 6.10 Estado da implementação
+
+- Implementado: D1, D2, D3, D5, D6, D8, D9 (com a exceção de 6.2), D10, I2,
+  I7 e I13. Testes em `tests/service/test_issue_61_conversational_acts.py`,
+  sem `xfail`.
+- Detalhes que o texto acima não fixava:
+  - `acknowledgement` com item proposto ou com "?" na mensagem vira
+    `inconclusive`, sem nenhum item (falha fechada).
+  - `acknowledgement` adjacente ao convite de passagem não é aceite. É
+    ambiguidade: só "sim" (o `AFFIRMATIVE` vigente) ou nova declaração de
+    avanço aceitam.
+  - Negativa e recusa usam a leitura vigente do "não" breve, sem lista nova.
+  - Sem rascunho publicável e sem "?" na mensagem, o texto é a cortesia de
+    pausa ("Entendi. Se surgir alguma dúvida, é só perguntar."). O aviso de
+    pendência com tópico (`pending.reason=missing_source`) não muda.
+  - D3 vale só com rótulo `discovery`, sem "?" e sem bloqueio no turno.
+  - Motivos fechados do D10: `-`, `engine_sentence`, `no_publishable_draft`,
+    `invalid_proposal`, `invalid_update`, `pending_notice`, `price_text`,
+    `close_unreviewed`, `missing_duration`, `duration_review`. O rótulo
+    `none` indica proposta ausente: extração falha ou não executada.
+  - I13 em código: `brief_reply` em `product_qualification.py` cobre o
+    `AFFIRMATIVE`/`HEDGED` vigente mais `_BRIEF_CONFIRMATION`. Ela vale para a
+    citação e a fala na barreira de `supported_changes`, nos fatos de estado e
+    no disparo da extração dirigida (que não roda para fala breve). Com item
+    recusado assim, o turno é `hold` com a cortesia e sem geração
+    (`fallback=brief_confirmation`). Os aceites adjacentes (valores, passagem)
+    continuam valendo.
+  - Conteúdo de `_BRIEF_CONFIRMATION`: isso, isto, esse, essa, este, esta,
+    aquilo, aí, mesmo, mesma, é, eh, pois, tá, bom, sim, s, ok, okay, certo,
+    certa, certinho, exato, exata, exatamente, justamente, perfeito,
+    perfeita, claro, beleza, combinado, correto, correta, verdade, positivo,
+    ótimo, ótima, show, uhum, aham, obrigado, obrigada, brigado, brigada,
+    obg, valeu, grato, grata, agradeço, muito. Só recusa quando **todas** as
+    palavras da fala ou da citação são da classe ("Isso, quero avançar" vale
+    pela citação "quero avançar").

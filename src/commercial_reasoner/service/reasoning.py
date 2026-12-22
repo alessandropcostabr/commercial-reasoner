@@ -34,7 +34,7 @@ from .contract import (
     build_envelope,
 )
 from .product_qualification import (
-    AFFIRMATIVE, AGE_FIELDS, HEDGED, STATE_FIELDS, QualificationUpdate, bare_reply, decide,
+    AFFIRMATIVE, AGE_FIELDS, HEDGED, STATE_FIELDS, QualificationUpdate, bare_reply, brief_reply, decide,
     misattributed, project, qualification_question, supported_changes,
     _same_value, corrects_current, refusal_holds,
     verified_conflict_notice,
@@ -708,6 +708,8 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
             "changes": [], "clear": [], "kind": "inconclusive" if mixed else proposal.kind})
         req._qualification_proposal, proposed = proposal, []
     blocked = hard_block = proposal is None
+    # I13: a brief message is never evidence; its items are refused one by one below (`brief_reply`).
+    brief = proposal is not None and brief_reply(req.message) and bool(proposal.changes or proposal.clear or proposed)
     if proposal is not None:
         old_beneficiary = p.confirmed.get("beneficiary")
         proposed_beneficiary = next((c.value for c in proposal.changes
@@ -732,7 +734,7 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
                 f for f in _verified_facts(req, proposed)
                 if f.source == "customer" and f.evidence.quote in req.message
                 and "?" not in f.evidence.quote
-                and bare_reply(f.evidence.quote) not in AFFIRMATIVE | HEDGED
+                and not brief_reply(f.evidence.quote) and not brief_reply(req.message)
                 and not misattributed(f.kind, f.evidence.quote, beneficiary)
                 and (f.kind not in STATE_FIELDS or f.kind in applicable)
             ]
@@ -746,7 +748,7 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
             for kind in proposal.clear:
                 if kind in {f.kind for f in verified}:
                     continue  # redundant: saving the new value already replaces the old one
-                if ((kind == "class_choice" and not retracted) or kind not in {f.kind for f in original_facts}
+                if (brief or (kind == "class_choice" and not retracted) or kind not in {f.kind for f in original_facts}
                         or (kind in STATE_FIELDS and kind not in applicable)):
                     insist = True  # an invalid clear leaves alone, the rest of the turn stays
                     continue
@@ -785,7 +787,7 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
         hard_block = proposal.kind == "blocked" or bool(conflicts) or insist or any(
             f.kind == "objection" for f in changed
         )
-        blocked = hard_block or proposal.kind == "inconclusive"
+        blocked = hard_block or proposal.kind == "inconclusive" or brief
 
     kind = proposal.kind if proposal else "blocked"
     reply = bare_reply(req.message)
@@ -851,6 +853,10 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
     if price_invite and plan.action == "pause":
         # Pausing the questions does not refuse a price the customer just accepted.
         plan = QualificationUpdate(**q.identity(), changes=[], phase=plan.phase, action="answer", target=None)
+    if brief and plan.action == "hold":
+        # I13: what the extractor read into a brief confirmation was refused. A short courtesy, without a question
+        # and without asking the field again; no draft, so nothing can restate the refused value.
+        return finish(_PAUSE_TEXT, plan, fallback="brief_confirmation")
     if own_choice := choice_reply(req):
         # Annex C: a statement about the contact's own decision needs no offer source.
         return finish(own_choice, decide(q, p, blocked=blocked, factual=True))
