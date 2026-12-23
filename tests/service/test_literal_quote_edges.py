@@ -7,12 +7,10 @@ import json
 
 import pytest
 from test_empty_draft_and_refusal import (
-    ADVANCE, NO_CONFLICT, NO_OFF_TOPIC, NOTHING, RAW_PROOF_OK, SUPPORTED, _asked_age, _turn,
+    NO_CONFLICT, NO_OFF_TOPIC, RAW_PROOF_OK, SUPPORTED, _asked_age, _turn,
 )
 from test_product_qualification import MOTORCYCLES, _opening, full, known_self, payload
 
-from commercial_reasoner.service import llm
-from commercial_reasoner.service.contract import ReasonRequest
 
 NOTICE = "Não tenho informação segura para responder a esse ponto agora."
 # Chamada 99 da rodada 5: a citação do beneficiário ganhou um ponto final que a fala não tem.

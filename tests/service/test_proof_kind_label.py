@@ -4,7 +4,6 @@ recomendação ("É para mim. Qual turma você recomenda?"), e o turno saía sem
 O texto da conferência diz o que reprovar do rótulo (pedido de outra natureza escondido) e o que aprovar (o próprio
 pedido do rótulo). A resposta do modelo continua valendo uma vez: reprovou, o rótulo vira `inconclusive`.
 """
-import json
 
 import pytest
 from test_empty_draft_and_refusal import NO_CONFLICT, NO_OFF_TOPIC, RAW_PROOF_OK, SUPPORTED, _gen, _kinds, _turn

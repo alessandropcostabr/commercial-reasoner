@@ -6,12 +6,12 @@ import json
 
 import pytest
 from test_product_qualification import (
-    BENEFICIARY, GOAL, NIGHT, GOAL_QUOTE, _opening, _scripted, age_data, call, full, known_self, payload,
+    NIGHT, _opening, _scripted, age_data, call, full, known_self, payload,
 )
 
 from commercial_reasoner.service import llm
 from commercial_reasoner.service.contract import ReasonRequest, serialize
-from commercial_reasoner.service.reasoning import GeneratedTurn, reason
+from commercial_reasoner.service.reasoning import reason
 
 NOTICE = "Não tenho informação segura para responder a esse ponto agora."
 PAUSE = "Entendi. Se surgir alguma dúvida, é só perguntar."
