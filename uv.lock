@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.11"
 
 [[package]]
@@ -72,6 +72,7 @@ dependencies = [
 service = [
     { name = "fastapi" },
     { name = "httpx" },
+    { name = "pydantic" },
     { name = "uvicorn" },
 ]
 
@@ -85,6 +86,7 @@ dev = [
 requires-dist = [
     { name = "fastapi", marker = "extra == 'service'", specifier = ">=0.110" },
     { name = "httpx", marker = "extra == 'service'", specifier = ">=0.27" },
+    { name = "pydantic", marker = "extra == 'service'", specifier = ">=2.12" },
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "uvicorn", marker = "extra == 'service'", specifier = ">=0.29" },
 ]

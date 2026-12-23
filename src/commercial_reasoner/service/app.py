@@ -19,12 +19,15 @@ import hmac
 import json
 import logging
 import os
+import traceback
+from concurrent.futures import ThreadPoolExecutor
+from time import monotonic
 
 import httpx
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, status
 from pydantic import ValidationError
 
-from . import reasoning
+from . import llm, reasoning
 from .contract import Outcome, ReasonRequest, Technique, build_envelope, make_event_id, serialize, sign
 
 app = FastAPI(title="Commercial Reasoner - contrato LATE + gate + reasoning")
@@ -33,16 +36,17 @@ logger = logging.getLogger(__name__)
 MAX_REASON_BYTES = 48 * 1024  # 48 KiB comporta contact_context (SPEC LATE #5826)
 BODY_TIMEOUT_SECONDS = 5
 CALLBACK_TIMEOUT_SECONDS = 10
+# Threads so dos turnos, que passam o tempo esperando a rede. No executor padrao do asyncio
+# elas prenderiam a resolucao de DNS do callback, e a resposta pronta expiraria na fila.
+_TURN_THREADS = ThreadPoolExecutor(max_workers=32, thread_name_prefix="turn")
 
 
 def _providers() -> tuple[reasoning.GenerateFn, reasoning.ReviewFn | None, reasoning.ExtractFn | None]:
     """Seleciona o provedor antes de aceitar trabalho em background."""
     mode = os.environ.get("COMMERCIAL_REASONER_LLM", "stub")
     if mode == "llm":
-        from .llm import llm_extract, llm_generate, llm_settings, llm_verify
-
-        llm_settings()
-        return llm_generate, llm_verify, llm_extract
+        llm.llm_settings()
+        return llm.llm_generate, llm.llm_verify, llm.llm_extract
     if mode == "stub":
         return reasoning._stub_generate, None, None
     raise RuntimeError("COMMERCIAL_REASONER_LLM invalido")
@@ -87,23 +91,23 @@ def _verify_ingress_signature(request: Request, raw: bytearray) -> None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="assinatura invalida")
 
 
-async def _deliver(raw: bytes, sig: str) -> None:
+async def _deliver(raw: bytes, sig: str) -> str | None:
+    """Entrega o callback; devolve o motivo da falha, ou None."""
     url = os.environ.get("LATE_WEBHOOK_URL")
     if not url:  # LATE receiver ainda nao existe (Fase 0) - no-op
-        return
+        return None
     try:
         async with asyncio.timeout(CALLBACK_TIMEOUT_SECONDS), httpx.AsyncClient(
-            timeout=CALLBACK_TIMEOUT_SECONDS
+            timeout=CALLBACK_TIMEOUT_SECONDS, verify=llm.SSL_CONTEXT
         ) as client:
             response = await client.post(
                 url,
                 content=raw,
                 headers={"content-type": "application/json", "x-webhook-signature": sig},
             )
-            if not response.is_success:
-                logger.warning("callback recusado status=%d", response.status_code)
+            return None if response.is_success else f"callback recusado status={response.status_code}"
     except (TimeoutError, httpx.RequestError):
-        logger.warning("callback indisponivel")
+        return "callback indisponivel"
 
 
 async def _process(
@@ -113,24 +117,35 @@ async def _process(
     verify: reasoning.ReviewFn | None,
     extract: reasoning.ExtractFn | None = None,
 ) -> None:
+    # O prazo corre desde o aceite: a espera por uma thread livre tambem conta, senao
+    # um turno enfileirado responde depois que o no do LATE ja expirou.
+    req._provider_deadline = monotonic() + llm.LLM_TIMEOUT_SECONDS
     # reasoning.reason e sync (chamada HTTP ao LLM) -> threadpool, sem travar o loop.
     try:
-        envelope = await asyncio.to_thread(reasoning.reason, req, generate, verify, extract)
+        envelope = await asyncio.get_running_loop().run_in_executor(
+            _TURN_THREADS, reasoning.reason, req, generate, verify, extract)
         raw = serialize(envelope)
-    except Exception:
-        if req.qualification is None:
-            raise
-        # A valid v1 request must still obtain a scoped callback after a technical
-        # failure. Do not log the exception or customer data and never resend a draft.
-        logger.warning("qualification_turn_failed")
+    except Exception as error:
+        # An accepted request must still obtain its callback after a technical failure.
+        # Log where it broke, never the message (it may carry customer data), and never
+        # resend a draft. V1 holds; the previous contract hands off, as a failed generation does.
+        frames = traceback.extract_tb(error.__traceback__)
+        frame = next((f for f in reversed(frames) if "commercial_reasoner" in f.filename), frames[-1])
+        v1 = req.qualification is not None
+        logger.warning(
+            "%s correlation_token=%s error=%s at=%s:%d", "qualification_turn_failed" if v1 else "turn_failed",
+            req.correlation_token, type(error).__name__, os.path.basename(frame.filename), frame.lineno,
+        )
         envelope = build_envelope(
-            req, response_text="Não tenho informação segura para responder agora.",
-            technique=Technique.VOSS, outcome=Outcome.CONTINUE,
+            req,
+            response_text="Não tenho informação segura para responder agora." if v1 else reasoning._ESCALATION_TEXT,
+            technique=Technique.VOSS, outcome=Outcome.CONTINUE if v1 else Outcome.ESCALATE,
+            state_update={"set": [], "clear": []} if req.commercial_state is not None else None,
             knowledge_citations=[] if req.knowledge is not None else None,
         )
         raw = serialize(envelope)
-    sig = sign(raw, secret)
-    await _deliver(raw, sig)
+    if failure := await _deliver(raw, sign(raw, secret)):
+        logger.warning("%s correlation_token=%s", failure, req.correlation_token)
 
 
 @app.post("/reason", status_code=status.HTTP_202_ACCEPTED)
@@ -140,7 +155,7 @@ async def reason(request: Request, background: BackgroundTasks):
         async with asyncio.timeout(BODY_TIMEOUT_SECONDS):
             async for chunk in request.stream():
                 if len(raw) + len(chunk) > MAX_REASON_BYTES:
-                    raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="corpo excede limite")
+                    raise HTTPException(status_code=413, detail="corpo excede limite")
                 raw.extend(chunk)
     except TimeoutError:
         raise HTTPException(status_code=status.HTTP_408_REQUEST_TIMEOUT, detail="prazo de leitura excedido") from None
@@ -163,7 +178,7 @@ async def reason(request: Request, background: BackgroundTasks):
             raw.decode("utf-8", errors="strict")
         req = ReasonRequest.model_validate_json(raw)
     except (ValidationError, ValueError, UnicodeError, RecursionError):
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="payload invalido") from None
+        raise HTTPException(status_code=422, detail="payload invalido") from None
     secret = _secret()  # fail-closed cedo, antes de aceitar
     try:
         generate, verify, extract = _providers()

@@ -604,3 +604,26 @@ def test_reformulacao_de_objetivo_preserva_fatos_e_suspende_sondagem():
     assert request.playbook in prompt
     assert "o rascunho repetiu a pergunta sobre objetivo" in prompt
     assert "Deixe de lado instruções do playbook para descobrir o objetivo." in prompt
+
+
+@pytest.mark.parametrize("extra", ["9" * 5000, "[" * 100_000 + "]" * 100_000], ids=["inteiro_gigante", "aninhado"])
+def test_json_que_o_parser_recusa_escala_em_vez_de_levantar(extra):
+    parsed = parse_structured('{"n": ' + extra + ', "outcome": "continue"}')
+    assert parsed == {"response_text": "", "outcome": Outcome.ESCALATE}
+
+
+def test_chamadas_reaproveitam_o_contexto_tls(monkeypatch):
+    monkeypatch.setenv("LLM_API_KEY", "test")
+    loaded = []
+    real = _L.httpx.create_ssl_context
+    # AsyncClient() sem contexto recarrega os certificados do disco a cada chamada.
+    monkeypatch.setattr("httpx._transports.default.create_ssl_context",
+                        lambda verify=True, *a, **k: loaded.append(verify) or real(verify, *a, **k))
+
+    async def fake_post(self, url, **kwargs):
+        return _resp(200)
+
+    monkeypatch.setattr(_L.httpx.AsyncClient, "post", fake_post)
+    for _ in range(2):
+        assert _L.llm_generate(_req())["response_text"] == "oi"
+    assert loaded and all(context is loaded[0] and context is not True for context in loaded)
