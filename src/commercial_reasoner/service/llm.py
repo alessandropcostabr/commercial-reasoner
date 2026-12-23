@@ -69,6 +69,8 @@ _REVIEW_REASONING_MAX_TOKENS = 2048
 _BACKOFF_SECONDS = (0.5, 1.0, 2.0)  # 1 tentativa + 3 retries
 REVIEW_TIMEOUT_SECONDS = 15
 LLM_TIMEOUT_SECONDS = 225  # 225 s + callback de 10 s dentro dos 300 s do nó LATE.
+# Um contexto por processo: sem ele cada AsyncClient relê os certificados do disco (~7 ms de CPU).
+SSL_CONTEXT = httpx.create_ssl_context()
 
 
 def _supports_effort(model: str) -> bool:
@@ -1025,7 +1027,7 @@ def _extract_json(raw: str) -> Optional[dict]:
         return None
     try:
         obj = json.loads(raw[start : end + 1])
-    except json.JSONDecodeError:
+    except (ValueError, RecursionError):  # inclui inteiro acima do limite do Python
         return None
     return obj if isinstance(obj, dict) else None
 
@@ -1547,7 +1549,7 @@ async def _provider_request(
     headers = {"Authorization": f"Bearer {key}", "Accept": "application/json"}
 
     try:
-        async with asyncio.timeout(remaining), httpx.AsyncClient(timeout=90) as client:
+        async with asyncio.timeout(remaining), httpx.AsyncClient(timeout=90, verify=SSL_CONTEXT) as client:
             for attempt in range(len(_BACKOFF_SECONDS) + 1):
                 call_started = perf_counter()
                 try:

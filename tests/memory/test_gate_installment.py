@@ -194,3 +194,13 @@ def test_conta_com_conectores_verifica():
     assert check_response("No cartao, 20 parcelas no valor de R$ 100.", CANON_CARD).decision == "block"
     assert check_response("No cartao, 12 vezes por R$ 100.", CANON_CARD).decision == "allow"
     assert check_response("No cartao, 20 vezes por R$ 100.", CANON_CARD).decision == "block"
+
+
+def test_parcelas_com_qualificador_conferem_a_conta_sem_afrouxar_o_resto():
+    for middle in ("sem juros de", "iguais de", "mensais fixas de"):
+        assert check_response(f"No cartao, 12 parcelas {middle} R$ 100.", CANON_CARD).decision == "allow"
+        assert check_response(f"No cartao, 20 parcelas {middle} R$ 100.", CANON_CARD).decision == "block"
+    # O valor continua sujeito a modalidade: 100 nao e o preco a vista.
+    assert check_response("No pix, 12x sem juros de R$ 100.", CANON_CARD).decision == "block"
+    # Aqui o valor e o total, nao a parcela.
+    assert check_response("Em ate 12x sem juros no valor de R$ 1.200.", CANON_CARD).decision == "allow"

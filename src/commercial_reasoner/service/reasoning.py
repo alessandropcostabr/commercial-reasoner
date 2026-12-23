@@ -164,7 +164,7 @@ _V1_PROMISE = re.compile(
 
 _TOPIC_FILLER = {
     "o", "a", "os", "as", "um", "uma", "que", "eu", "vou", "vai", "vamos", "do", "da", "dos", "das",
-    "de", "e", "no", "na", "em", "para", "pra", "sobre", "curso", "qual", "quais", "como", "o",
+    "de", "e", "no", "na", "em", "para", "pra", "sobre", "curso", "qual", "quais", "como",
     "meu", "minha", "voce", "tem", "ter", "isso", "esse", "essa", "sera", "seria", "nele", "nela",
 }
 # Frase do playbook que manda passar um tipo de pedido adiante.

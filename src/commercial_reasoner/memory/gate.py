@@ -30,6 +30,7 @@ from .numeric_guard import (
     find_entrada_exprs,
     find_installment_exprs,
     find_modality_hint,
+    find_qualified_installment_exprs,
     find_structured_match,
     find_total_exprs,
     is_within_canonical,
@@ -131,6 +132,13 @@ def check_response(
                 for tval, tspan in totals:
                     if any(_money_eq(tval, ct) for ct in confirmed_totals):
                         consumed_spans.add(tspan)
+
+        # Com qualificador so se ACRESCENTA a conferencia da contagem: o valor nao e
+        # consumido e segue no loop generico, com a checagem de modalidade.
+        if canonical_facts is not None:
+            for expr in find_qualified_installment_exprs(sentence):
+                if not check_installment_plan(expr, sentence, canonical_facts).confers:
+                    findings.append(GateFinding(sentence, expr.value, "installment", "no_structured_match"))
 
         # --- Loop generico: R$/% restantes (pula os spans ja explicados pelo plano).
         for match in _NUMBER_RE.finditer(sentence):

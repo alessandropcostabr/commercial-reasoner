@@ -1,4 +1,6 @@
 """Golden determinístico do gate financeiro (Item 2) - sem LLM (design §7)."""
+import pytest
+
 from commercial_reasoner.memory.gate import check_response
 from commercial_reasoner.memory.types import CanonicalFacts, PricePoint
 
@@ -95,3 +97,51 @@ def test_multiplos_numeros_um_confere_outro_nao_block():
     v = check_response("À vista R$ 1.000, mas posso fazer R$ 800.", CANON)
     assert v.decision == "block"  # 800 inventado
     assert {f.value for f in v.findings} == {800.0}
+
+
+@pytest.mark.parametrize("text", [
+    "O valor é R$ 100,5.",  # lido como 100: a sobra ",5" era descartada
+    "O valor é R$ 100.50.",
+    "O valor é R$ 1.0000.",
+    "O valor é R$ 100 mil.",
+    "O valor é R$ 100k.",
+    "O valor é R$ 10 milhões.",
+    "O valor é R$ **100** mil.",
+    "O valor é R$ 1 mil e 200.",  # o resto depois do multiplicador nao pode sumir
+    "O curso custa R$ 1 mil e duzentos à vista.",
+    "De R$ 1 mil a 3 mil.",
+    "O valor é r$ 777.",
+    "O valor é R$ **777**.",
+    "O valor é R$: 777.",
+    "Desconto de 7.10%.",  # lido como 10%, que existe na tabela
+    "Desconto de 2,10,10%.",
+    "Desconto de **15**%.",
+])
+def test_numero_escrito_de_outra_forma_nao_vira_valor_canonico(text):
+    canon = CanonicalFacts(prices=(PricePoint("upfront", 100.0), PricePoint("upfront", 1000.0)),
+                           other_numbers=(10.0,))
+    assert check_response(text, canon).decision == "block"
+
+
+@pytest.mark.parametrize("text", [
+    "O valor é R$ 1.200,50.", "O valor é R$ 1200,5.", "O valor é R$ 1200.50, à vista.",
+    "O valor é r$ **1.200,50**.", "O valor é R$ 3.000, em maio.",
+    "Desconto de 7,5%.", "Desconto de 7.5 %.",
+])
+def test_formas_equivalentes_do_valor_canonico_passam(text):
+    canon = CanonicalFacts(prices=(PricePoint("upfront", 1200.5), PricePoint("upfront", 3000.0)),
+                           other_numbers=(7.5,))
+    assert check_response(text, canon).decision == "allow"
+
+
+def test_marcador_de_lista_depois_do_simbolo_nao_e_preco():
+    assert check_response("Valores em R$:\n\n1 - À vista: R$ 1.000", CANON).decision == "allow"
+
+
+@pytest.mark.parametrize("unit", ["1", "1.", "1,"])
+def test_sequencia_longa_de_digitos_nao_trava_o_gate(unit):
+    from time import perf_counter
+
+    started = perf_counter()
+    check_response((unit * 4000)[:4000], CANON)
+    assert perf_counter() - started < 0.1  # era quadratico: ~0,4 s

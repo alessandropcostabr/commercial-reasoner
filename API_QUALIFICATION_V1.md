@@ -1,11 +1,12 @@
-# Proposta de API • Qualificação por produto v1
+# Extensão de API • Qualificação por produto v1
 
-18/12/2026 · [Issue #41](https://github.com/alessandropcostabr/commercial-reasoner/issues/41) · Para revisão
+18/12/2026 · [Issue #41](https://github.com/alessandropcostabr/commercial-reasoner/issues/41) · Implementada na engine
 
-O [contrato HTTP vigente](./API_CONTRACT_LATE.md) continua valendo. Em
-`c731fb7`, o serviço recusa a nova chave. Os exemplos abaixo são fragmentos
-de uma extensão **proposta**, com dados fictícios. Só habilitar após
-implementação e testes dos dois lados.
+O [contrato HTTP vigente](./API_CONTRACT_LATE.md) continua valendo. A engine
+aceita a chave `qualification` desde a PR #43 (`cfd59d0`); `c731fb7` e versões
+anteriores a recusam. Os exemplos abaixo são fragmentos com dados fictícios. O
+integrador só habilita o envio depois de testar o seu lado. A seção 6.9 ainda é
+proposta, sem implementação.
 
 ## 1. Quem decide
 

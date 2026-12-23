@@ -49,10 +49,11 @@ def test_reason_aceita_e_devolve_202_com_event_id(monkeypatch, caplog):
 
 
 def test_reason_falha_fechado_sem_segredo(monkeypatch):
-    monkeypatch.delenv("LATE_WEBHOOK_SECRET", raising=False)
-    client = TestClient(app, raise_server_exceptions=False)
+    client, _ = _client(monkeypatch)
+    monkeypatch.delenv("LATE_WEBHOOK_SECRET")
     r = _post(client, _payload())
     assert r.status_code == 503  # fail-closed: sem segredo, nao assina
+    assert r.json()["detail"] == "LATE_WEBHOOK_SECRET ausente"
 
 
 def test_reason_falha_fechado_sem_segredo_de_ingresso(monkeypatch):
@@ -386,3 +387,117 @@ def test_modo_llm_reprova_rascunho_e_entrega_somente_fallback(monkeypatch):
     assert envelope["response_text"] == "Preciso confirmar esse detalhe com a equipe."
     assert envelope["outcome"] == "continue"
     assert envelope["commitment_category"] == "outro"
+
+
+@pytest.mark.parametrize("extension", [
+    {},
+    {"commercial_state": {"interest": {"course": "Auxiliar Veterinário"}, "facts": []}, "knowledge": []},
+])
+def test_falha_tecnica_no_turno_legado_ainda_entrega_o_encaminhamento(monkeypatch, caplog, extension):
+    import commercial_reasoner.service.app as appmod
+    from commercial_reasoner.service.llm import parse_structured
+
+    client, _ = _client(monkeypatch)
+    callback = []
+
+    async def capture(raw, _signature):
+        callback.append(json.loads(raw))
+
+    def broken_emoji(_req):
+        # O modelo cortou um emoji ao meio: a metade do par UTF-16 nao pode ser serializada.
+        return parse_structured('{"response_text": "Oi, tudo bem? \\ud83d", "outcome": "continue"}')
+
+    monkeypatch.setattr(appmod, "_deliver", capture)
+    monkeypatch.setattr(appmod, "_providers", lambda: (broken_emoji, None, None))
+    payload = _payload() | extension
+    assert _post(client, payload).status_code == 202
+    envelope, = callback
+    assert envelope["outcome"] == "escalate"
+    assert envelope["response_text"] == "Vou encaminhar para a equipe."
+    assert envelope["rapport"] == payload["rapport"]
+    assert envelope.get("state_update") == ({"set": [], "clear": []} if extension else None)
+    assert ("pending" in envelope) == ("knowledge_citations" in envelope) == bool(extension)
+    # O log aponta o turno e a causa, nunca a fala.
+    assert payload["correlation_token"] in caplog.text
+    assert "UnicodeEncodeError" in caplog.text
+    assert "tudo bem" not in caplog.text
+
+
+def test_prazo_do_provedor_conta_a_espera_por_uma_thread(monkeypatch):
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    import commercial_reasoner.service.app as appmod
+    from commercial_reasoner.service.contract import ReasonRequest
+    from commercial_reasoner.service.llm import LLM_TIMEOUT_SECONDS
+
+    remaining = []
+
+    async def ignore(_raw, _signature):
+        pass
+
+    def slow(req):
+        remaining.append(req._provider_deadline - time.monotonic())
+        time.sleep(0.3)
+        return {"response_text": "Oi."}
+
+    async def two_turns_one_thread():
+        req = ReasonRequest.model_validate(_payload())
+        await asyncio.gather(*(appmod._process(req.model_copy(), "s", slow, None) for _ in range(2)))
+
+    monkeypatch.setattr(appmod, "_deliver", ignore)
+    monkeypatch.setattr(appmod, "_TURN_THREADS", ThreadPoolExecutor(1))
+    asyncio.run(two_turns_one_thread())
+    first, second = remaining
+    assert first <= LLM_TIMEOUT_SECONDS
+    assert first - second >= 0.1  # o tempo na fila saiu do orcamento do segundo turno
+
+
+def test_turnos_em_andamento_nao_seguram_o_dns_do_callback(monkeypatch):
+    """A resolucao de nomes do asyncio usa o executor padrao: se os turnos o ocupam, a
+    entrega de uma resposta ja pronta expira na fila e o callback se perde."""
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    import commercial_reasoner.service.app as appmod
+    from commercial_reasoner.service.contract import ReasonRequest
+
+    release = threading.Event()
+
+    async def ignore(_raw, _signature):
+        pass
+
+    def busy(_req):
+        release.wait(5)
+        return {"response_text": "Oi."}
+
+    async def resolve_during_a_turn():
+        loop = asyncio.get_running_loop()
+        loop.set_default_executor(ThreadPoolExecutor(1))
+        turn = asyncio.create_task(appmod._process(ReasonRequest.model_validate(_payload()), "s", busy, None))
+        await asyncio.sleep(0.05)
+        try:
+            return await asyncio.wait_for(loop.getaddrinfo("localhost", 80), 1)
+        finally:
+            release.set()
+            await turn
+
+    monkeypatch.setattr(appmod, "_deliver", ignore)
+    assert asyncio.run(resolve_during_a_turn())
+
+
+@pytest.mark.parametrize("failure", ["status=401", "indisponivel"])
+def test_callback_perdido_e_registrado_com_o_turno(monkeypatch, caplog, failure):
+    client, _ = _client(monkeypatch)
+    monkeypatch.setenv("LATE_WEBHOOK_URL", "https://late.local/webhook")
+
+    async def post(self, url, **kwargs):
+        if failure == "indisponivel":
+            raise httpx.ConnectError("sem rota")
+        return httpx.Response(401)
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    payload = _payload()
+    assert _post(client, payload).status_code == 202
+    line, = [r.getMessage() for r in caplog.records if "callback" in r.getMessage()]
+    assert failure in line and payload["correlation_token"] in line
