@@ -2,6 +2,15 @@
 
 ## Em revisão
 
+- Robustez do serviço, sem mudança de contrato:
+  - O gate financeiro lê o número inteiro. Antes `R$ 100,5`, `R$ 100.50`, `R$ 100 mil` e `7,5%` eram lidos como 100 e 5, e `r$ 777`, `R$ **777**` e `R$: 777` não eram conferidos. Valor com multiplicador ("R$ 1 mil") ou de forma ambígua bloqueia. A contagem de parcelas passa a ser conferida também em "18x sem juros de R$ 100" (e "iguais", "fixas", "mensais").
+  - Os turnos usam threads próprias (32). Antes ocupavam o executor padrão do asyncio, que também resolve o DNS do callback: com a fila cheia, respostas prontas expiravam sem ser entregues.
+  - O prazo de 225 s conta desde o aceite, e não desde a primeira chamada ao modelo.
+  - Uma falha técnica em turno sem `qualification` entrega `escalate` com o texto neutro. Antes o LATE não recebia callback.
+  - JSON do modelo com inteiro gigante ou aninhamento extremo escala em vez de interromper o turno.
+  - `turn_failed`, `qualification_turn_failed` e as falhas de callback saem no log com `correlation_token`; as duas primeiras, com tipo do erro, arquivo e linha.
+  - O contexto TLS é carregado uma vez por processo (7,3 ms → 0,6 ms de CPU por chamada ao modelo).
+  - `pydantic>=2.12` passa a ser declarado: o serviço já dependia dele.
 - Qualificação v1, issue #61, follow-up da rodada paga: sem segunda passagem (o `escalate` do gerador logo depois de "Entendi seu pedido." vira `continue` com o aviso honesto), `routing_rule` só com regra de encaminhamento no playbook (senão `missing_source`), e a frase de hesitação do prompt de extração passa a valer só diante do convite de passagem (antes empurrava falas com condição, como "quero conhecer a profissão antes de decidir", para `inconclusive`).
 - Qualificação v1, issue #61, follow-up do convite de passagem (ensaio offline da QA sobre `166cd23`):
   - (I7) Convite de passagem entregue e não aceito não se repete sem nova declaração de avanço, qualquer que seja a resposta (recusa longa, hesitação, mudança de assunto, "ok"). Antes só o "não" breve bloqueava a repetição, e um "ok" ao convite repetido passava o atendimento.
