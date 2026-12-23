@@ -2,6 +2,13 @@
 
 ## Em revisão
 
+- Entrega, latência e diagnóstico, sem mudança de contrato:
+  - O callback se repete em falha de rede, 429 e 5xx, dentro dos mesmos 10 s. Antes um único `503` com `Retry-After` do LATE perdia a resposta pronta.
+  - O parecer do revisor e a conferência de divergência rodam ao mesmo tempo. Só há uma chamada a mais quando o parecer vem indisponível ou inválido, caso em que a conferência antes nem começava.
+  - O aviso de ponto sem fonte não repete a primeira pessoa do cliente ("Não tenho informação confirmada sobre o que eu vou aprender."): sai a frase genérica. `pending.topic` continua literal.
+  - `llm_provider_unavailable` registra a causa (status ou tipo do erro) quando o provedor não responde após as tentativas, e a falta ou o erro de `LATE_WEBHOOK_URL` aparece no log.
+  - `correlation_token` com espaço, quebra de linha ou `_` é recusado com 422: não é UUID e permitia forjar linha de log.
+  - README: o quickstart pede também `LATE_WEBHOOK_SECRET`, sem o qual `/reason` responde 503.
 - Robustez do serviço, sem mudança de contrato:
   - O gate financeiro lê o número inteiro. Antes `R$ 100,5`, `R$ 100.50`, `R$ 100 mil` e `7,5%` eram lidos como 100 e 5, e `r$ 777`, `R$ **777**` e `R$: 777` não eram conferidos. Valor com multiplicador ("R$ 1 mil") ou de forma ambígua bloqueia. A contagem de parcelas passa a ser conferida também em "18x sem juros de R$ 100" (e "iguais", "fixas", "mensais").
   - Os turnos usam threads próprias (32). Antes ocupavam o executor padrão do asyncio, que também resolve o DNS do callback: com a fila cheia, respostas prontas expiravam sem ser entregues.

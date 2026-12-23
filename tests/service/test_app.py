@@ -496,8 +496,57 @@ def test_callback_perdido_e_registrado_com_o_turno(monkeypatch, caplog, failure)
             raise httpx.ConnectError("sem rota")
         return httpx.Response(401)
 
+    monkeypatch.setattr("commercial_reasoner.service.app.CALLBACK_WAITS", (0,))
     monkeypatch.setattr(httpx.AsyncClient, "post", post)
     payload = _payload()
     assert _post(client, payload).status_code == 202
     line, = [r.getMessage() for r in caplog.records if "callback" in r.getMessage()]
     assert failure in line and payload["correlation_token"] in line
+
+
+@pytest.mark.parametrize(("answers", "sent"), [
+    ([503, 200], 2),  # o LATE responde 503 + Retry-After quando a run esta ocupada
+    ([httpx.ConnectError("reiniciando"), 429, 200], 3),
+    ([401], 1),  # recusa definitiva nao se repete
+    ([503] * 4, 4),
+])
+def test_callback_repete_falha_transitoria_dentro_do_prazo(monkeypatch, answers, sent):
+    import commercial_reasoner.service.app as appmod
+
+    posts = []
+
+    async def post(self, url, **kwargs):
+        answer = answers[len(posts)]
+        posts.append((kwargs["content"], kwargs["headers"]["x-webhook-signature"]))
+        if isinstance(answer, Exception):
+            raise answer
+        return httpx.Response(answer)
+
+    monkeypatch.setenv("LATE_WEBHOOK_URL", "https://late.local/webhook")
+    monkeypatch.setattr(appmod, "CALLBACK_WAITS", (0, 0, 0, 0))
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    failure = asyncio.run(appmod._deliver(b"{}", "assinatura"))
+    assert failure == (None if answers[-1] == 200 else f"callback recusado status={answers[-1]}")
+    assert posts == [(b"{}", "assinatura")] * sent  # mesmos bytes: o LATE deduplica pelo event_id
+
+
+def test_esperas_do_callback_cabem_no_prazo_do_contrato():
+    import commercial_reasoner.service.app as appmod
+
+    assert sum(appmod.CALLBACK_WAITS) < appmod.CALLBACK_TIMEOUT_SECONDS
+
+
+@pytest.mark.parametrize("url", ["", "http://[::1"])
+def test_url_de_callback_ausente_ou_invalida_aparece_no_log(monkeypatch, caplog, url):
+    client, _ = _client(monkeypatch)
+    monkeypatch.setenv("LATE_WEBHOOK_URL", url)
+    payload = _payload()
+    assert _post(client, payload).status_code == 202
+    line, = [r.getMessage() for r in caplog.records if "callback" in r.getMessage()]
+    assert payload["correlation_token"] in line
+
+
+@pytest.mark.parametrize("token", ["\n" + "a" * 31, "a" * 31 + " ", "a_" * 15 + "aa"])
+def test_token_que_forjaria_linha_de_log_nao_e_uuid(monkeypatch, token):
+    client, _ = _client(monkeypatch)
+    assert _post(client, _payload(token=token)).status_code == 422

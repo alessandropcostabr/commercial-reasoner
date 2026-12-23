@@ -162,7 +162,9 @@ envelope não ganha a chave `knowledge_citations`.
 
 O provedor opera com orçamento cumulativo de 225 segundos, contado desde o aceite,
 incluindo os retries e a espera na fila de turnos (32 simultâneos por processo).
-A entrega do callback tem orçamento independente de 10 segundos. Selecionar
+A entrega do callback tem orçamento independente de 10 segundos, que inclui até
+três novas tentativas (após 1, 2 e 4 s) em falha de rede, 429 ou 5xx, sempre com
+os mesmos bytes e assinatura. Selecionar
 `COMMERCIAL_REASONER_LLM=llm` exige credencial e URL HTTPS válidas antes do
 `202`. O modo omitido usa o stub determinístico para testes de contrato.
 

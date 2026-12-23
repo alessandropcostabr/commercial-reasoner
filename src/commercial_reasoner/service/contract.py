@@ -15,6 +15,7 @@ import hashlib
 import hmac
 import json
 import math
+import re
 import uuid
 from datetime import date, datetime, timezone
 from enum import Enum
@@ -309,6 +310,9 @@ class ReasonRequest(StrictContractModel):
     @classmethod
     def correlation_token_is_uuid(cls, value):
         try:
+            # uuid.UUID aceita espaco, quebra de linha e "_"; o token vai para o log.
+            if not re.fullmatch(r"[0-9A-Fa-f{}-]+", value):
+                raise ValueError
             uuid.UUID(value)
         except ValueError:
             raise ValueError("correlation_token deve ser UUID") from None

@@ -1,4 +1,5 @@
 """Itens aprovados da base de conhecimento do setor: contrato, citação, revisor e conflito."""
+import asyncio
 import json
 from uuid import uuid4
 
@@ -211,6 +212,22 @@ def test_conferencia_de_divergencia_reprova_e_guarda_os_ids(monkeypatch):
     assert req._conflict_ids == ["984", "916"]
     data = json.loads(calls[1][1]["content"])
     assert [item["id"] for item in data["knowledge"]] == ["984", "916"] and "playbook" in data
+
+
+def test_parecer_e_divergencia_rodam_ao_mesmo_tempo(monkeypatch):
+    """As duas chamadas nao dependem uma da outra: em serie, o cliente esperava a soma."""
+    started = []
+
+    async def provider(request, messages, **kwargs):
+        started.append(messages)
+        async with asyncio.timeout(1):
+            while len(started) < 2:
+                await asyncio.sleep(0)
+        return json.dumps({"supported": True, "asks_goal": False} if messages is started[0]
+                          else {"conflict": False, "item_ids": []})
+
+    monkeypatch.setattr(llm, "_provider_request", provider)
+    assert llm.llm_verify(_request([DURATION]), "O curso tem 85 horas.") == ReplyReview(True, False)
 
 
 def test_conferencia_sem_divergencia_mantem_o_parecer(monkeypatch):

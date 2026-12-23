@@ -99,9 +99,9 @@ With a configured LLM provider, run the opt-in synthetic journeys with
 `LLM_INTEGRATION=1 uv run --locked --extra service pytest -qs -k jornada_sintetica`.
 Review the printed turns for tone, relevance, and conversational progression.
 
-To start the local HTTP service, set `LATE_ENGINE_INGRESS_SECRET` in your
-environment. Set `LATE_WEBHOOK_URL` and a separate `LATE_WEBHOOK_SECRET`
-to exercise callbacks. Then run:
+To start the local HTTP service, set `LATE_ENGINE_INGRESS_SECRET` and a separate
+`LATE_WEBHOOK_SECRET` in your environment. Without either of them `/reason` answers
+503. Set `LATE_WEBHOOK_URL` to receive the callbacks. Then run:
 
 ```sh
 uv run --locked --extra service uvicorn commercial_reasoner.service.app:app --host 127.0.0.1
@@ -119,9 +119,11 @@ curl -sS http://127.0.0.1:8000/reason -H "Webhook-Signature: $signature" --data-
 The callback goes to `LATE_WEBHOOK_URL`, signed the same way with
 `LATE_WEBHOOK_SECRET` in the `x-webhook-signature` header. `GET /healthz` reports that
 the process is up. Logs that need attention: `turn_failed` and
-`qualification_turn_failed` (technical failure; a neutral callback was still built) and
-`callback recusado` / `callback indisponivel` (delivery failed), all with the
-`correlation_token` and no customer text.
+`qualification_turn_failed` (technical failure; a neutral callback was still built),
+`llm_provider_unavailable` (the provider stayed down after the retries, with the last
+status or error type) and `callback recusado` / `callback indisponivel` /
+`callback desligado` (nothing was delivered), all with the `correlation_token` and no
+customer text.
 
 ## License
 

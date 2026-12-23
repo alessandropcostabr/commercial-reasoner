@@ -207,12 +207,13 @@ def _pending(text, topic):
     ("", "prática, que está inclusa", FALLBACK),
     ("", "a turma de quarta à noite", FALLBACK),
     ("", "a quarta de manhã", "Sobre a quarta de manhã, preciso confirmar com a equipe."),
+    ("", "primeiro mês", "Sobre primeiro mês, preciso confirmar com a equipe."),  # "mês" não é "me"
 ])
 def test_ponto_pendente_vira_frase_da_engine_e_so_a_afirmacao_vai_ao_revisor(monkeypatch, text, topic, reply):
     calls = _mock_provider(monkeypatch, _pending(text, topic), _verdict(True))
     req = _request(OFFER_WITHOUT_PRACTICE, message=(
         "Quero atuar na área, tem aula prática? Não posso ir de noite, só na quarta de manhã. "
-        "A turma já começou?"
+        "A turma já começou? E o primeiro mês?"
     ))
     envelope = reason(req, llm.llm_generate, llm.llm_verify)
     assert envelope.response_text == reply
@@ -222,6 +223,19 @@ def test_ponto_pendente_vira_frase_da_engine_e_so_a_afirmacao_vai_ao_revisor(mon
         assert json.loads(calls[1][1][1]["content"])["draft"] == text
     else:
         assert len(calls) == 1
+
+
+@pytest.mark.parametrize(("message", "topic"), [
+    ("Ótimo! e o que eu vou aprender?", "o que eu vou aprender"),
+    ("Quero saber se posso parcelar", "posso parcelar"),
+    ("e os meus certificados?", "meus certificados"),
+    ("o que aprendo no curso?", "o que aprendo"),
+])
+def test_aviso_nao_repete_a_primeira_pessoa_do_cliente(monkeypatch, message, topic):
+    """Conversa real: "Não tenho informação confirmada sobre o que eu vou aprender." """
+    _mock_provider(monkeypatch, _pending("", topic))
+    assert reason(_request(OFFER_WITHOUT_PRACTICE, message=message), llm.llm_generate,
+                  llm.llm_verify).response_text == FALLBACK
 
 
 def _run_synthetic(req, generate=llm.llm_generate):
