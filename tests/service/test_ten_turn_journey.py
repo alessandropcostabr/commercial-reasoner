@@ -10,7 +10,6 @@ import unicodedata
 from pathlib import Path
 from uuid import uuid4
 
-import pytest
 
 from commercial_reasoner.service import llm
 from commercial_reasoner.service.contract import ReasonRequest

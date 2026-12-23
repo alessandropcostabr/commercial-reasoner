@@ -2,7 +2,7 @@
 
 Transporte falso (AsyncClient.post substituido): nenhuma chamada a provedor real.
 """
-import json
+import asyncio
 import logging
 import uuid
 
@@ -78,7 +78,6 @@ def test_payload_por_modelo_c5(monkeypatch, base, model, limit_key, effort):
 
 
 def asyncio_run(req, **kw):
-    import asyncio
     return asyncio.run(_L._provider_request(req, [{"role": "user", "content": "x"}], **kw))
 
 
@@ -188,3 +187,32 @@ def test_telemetria_com_2xx_malformado_nao_quebra(monkeypatch, caplog):
     with caplog.at_level(logging.INFO, logger=_LOGGER):
         assert asyncio_run(_req(), temperature=0, max_tokens=10) == ""
     assert "finish_reason=None" in caplog.text and "input_tokens=None" in caplog.text
+
+
+@pytest.mark.parametrize("cause", ["ConnectError", "status=503"])
+def test_provedor_fora_do_ar_deixa_a_causa_no_log(monkeypatch, caplog, cause):
+    def respond(url, _n):
+        if cause == "ConnectError":
+            raise httpx.ConnectError("segredo na mensagem")
+        return httpx.Response(503, json={}, request=httpx.Request("POST", url))
+
+    _install(monkeypatch, "https://api.openai.com/v1", "gpt-6-luna", respond)
+    req = _req()
+    with caplog.at_level("WARNING", logger="uvicorn.error.commercial_reasoner"):
+        assert asyncio_run(req, temperature=0, max_tokens=5) is None
+    line, = [r.getMessage() for r in caplog.records if "llm_provider_unavailable" in r.getMessage()]
+    assert req.correlation_token in line and f"last={cause}" in line and "calls=4" in line
+    assert "segredo" not in caplog.text
+
+
+def test_prazo_esgotado_durante_a_chamada_nao_culpa_a_falha_anterior(monkeypatch, caplog):
+    answers = iter([httpx.Response(503, json={}, request=httpx.Request("POST", "https://x"))])
+
+    async def post(self, url, **kwargs):
+        return next(answers, None) or await asyncio.sleep(5)
+
+    _install(monkeypatch, "https://api.openai.com/v1", "gpt-6-luna", None)
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    with caplog.at_level("WARNING", logger="uvicorn.error.commercial_reasoner"):
+        assert asyncio_run(_req(), temperature=0, max_tokens=5, time_limit=0.05) is None
+    assert "calls=2 last=timeout" in caplog.text

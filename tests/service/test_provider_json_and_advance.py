@@ -8,7 +8,7 @@ import json
 import httpx
 import pytest
 from test_empty_draft_and_refusal import (
-    ADVANCE, NO_CONFLICT, NO_OFF_TOPIC, NOTHING, PAUSE, RAW_PROOF_OK, SUPPORTED, _asked_age, _kinds, _routed, _turn,
+    ADVANCE, NO_CONFLICT, NO_OFF_TOPIC, RAW_PROOF_OK, SUPPORTED, _asked_age, _routed, _turn,
 )
 from test_product_qualification import full
 

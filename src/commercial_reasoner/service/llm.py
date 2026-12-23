@@ -1336,9 +1336,16 @@ def llm_verify(req: ReasonRequest, draft: str) -> ReplyReview | None:
         {"role": "system", "content": instruction},
         {"role": "user", "content": json.dumps(data, ensure_ascii=False)},
     ]
-    text = asyncio.run(_provider_request(
-        req, messages, temperature=0, max_tokens=96, time_limit=REVIEW_TIMEOUT_SECONDS, role="review",
-    ))
+
+    async def ask():
+        # O parecer e a divergência não dependem um do outro: juntos, o cliente espera só o mais lento.
+        review = _provider_request(
+            req, messages, temperature=0, max_tokens=96, time_limit=REVIEW_TIMEOUT_SECONDS, role="review")
+        if not req.knowledge:
+            return await review, []
+        return await asyncio.gather(review, _knowledge_conflict(req, draft))
+
+    text, conflict = asyncio.run(ask())
     if text is None:
         log_reason_decision(req, "review", "review_unavailable", started)
         return None
@@ -1351,7 +1358,6 @@ def llm_verify(req: ReasonRequest, draft: str) -> ReplyReview | None:
     if req.knowledge:
         # O parecer geral não enxerga bem divergência entre fontes: conferência dedicada,
         # também após reprovação, para o conflito voltar citado no envelope.
-        conflict = _knowledge_conflict(req, draft)
         if conflict is None:
             log_reason_decision(req, "review", "knowledge_check_unavailable", started)
             return None if review.supported else review
@@ -1384,7 +1390,7 @@ _CONFLICT_INSTRUCTION = (
 )
 
 
-def _knowledge_conflict(req: ReasonRequest, draft: str) -> list[str] | None:
+async def _knowledge_conflict(req: ReasonRequest, draft: str) -> list[str] | None:
     """Ids de itens que divergem de um atributo afirmado no draft; None se indisponível."""
     data = {"playbook": req.playbook or "", "knowledge": [item.model_dump() for item in req.knowledge],
             "draft": draft}
@@ -1392,9 +1398,9 @@ def _knowledge_conflict(req: ReasonRequest, draft: str) -> list[str] | None:
         {"role": "system", "content": _CONFLICT_INSTRUCTION},
         {"role": "user", "content": json.dumps(data, ensure_ascii=False)},
     ]
-    text = asyncio.run(_provider_request(
+    text = await _provider_request(
         req, messages, temperature=0, max_tokens=120, time_limit=REVIEW_TIMEOUT_SECONDS, role="review",
-    ))
+    )
     try:
         parsed = json.loads(text) if text else None
     except (ValueError, RecursionError):
@@ -1547,11 +1553,12 @@ async def _provider_request(
     else:
         payload["max_tokens"] = max_tokens
     headers = {"Authorization": f"Bearer {key}", "Accept": "application/json"}
-
+    calls, last = 0, "timeout"  # "timeout" enquanto a chamada nao volta
     try:
         async with asyncio.timeout(remaining), httpx.AsyncClient(timeout=90, verify=SSL_CONTEXT) as client:
             for attempt in range(len(_BACKOFF_SECONDS) + 1):
                 call_started = perf_counter()
+                calls, last = calls + 1, "timeout"
                 try:
                     resp = await client.post(f"{base}/chat/completions", headers=headers, json=payload)
                     resp.raise_for_status()
@@ -1559,8 +1566,9 @@ async def _provider_request(
                     if not _is_transient(exc.response.status_code):
                         _log_provider_error(req, exc.response, model, host, role, payload.get("reasoning_effort"))
                         return None
-                except httpx.RequestError:
-                    pass
+                    last = f"status={exc.response.status_code}"
+                except httpx.RequestError as exc:
+                    last = type(exc).__name__
                 else:
                     try:
                         body = resp.json()
@@ -1581,4 +1589,9 @@ async def _provider_request(
     except TimeoutError:
         pass
 
+    # So o tipo do erro: a mensagem pode trazer a URL. O 4xx definitivo ja saiu em llm_provider_error.
+    _logger.warning(
+        "llm_provider_unavailable correlation_token=%s attempt=%d host=%s model=%s role=%s calls=%d last=%s",
+        req.correlation_token, req._attempt, _safe(host), _safe(model), role, calls, last,
+    )
     return None

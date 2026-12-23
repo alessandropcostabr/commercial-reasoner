@@ -7,7 +7,7 @@ COMMERCIAL_REASONER_LLM=llm + chave; default = stub deterministico.
 
 Rodar: `uv run --extra service uvicorn commercial_reasoner.service.app:app`
 Env: LATE_WEBHOOK_SECRET (callback obrig., fail-closed),
-LATE_ENGINE_INGRESS_SECRET(S) (ingresso obrig., fail-closed), LATE_WEBHOOK_URL (opcional).
+LATE_ENGINE_INGRESS_SECRET(S) (ingresso obrig., fail-closed), LATE_WEBHOOK_URL (sem ela nada e entregue).
 """
 from __future__ import annotations
 
@@ -36,6 +36,9 @@ logger = logging.getLogger(__name__)
 MAX_REASON_BYTES = 48 * 1024  # 48 KiB comporta contact_context (SPEC LATE #5826)
 BODY_TIMEOUT_SECONDS = 5
 CALLBACK_TIMEOUT_SECONDS = 10
+# Espera antes de cada tentativa, dentro do prazo acima. O LATE pede 1 s (Retry-After) quando a
+# run esta ocupada e deduplica pelo event_id, entao repetir os mesmos bytes e seguro.
+CALLBACK_WAITS = (0, 1, 2, 4)
 # Threads so dos turnos, que passam o tempo esperando a rede. No executor padrao do asyncio
 # elas prenderiam a resolucao de DNS do callback, e a resposta pronta expiraria na fila.
 _TURN_THREADS = ThreadPoolExecutor(max_workers=32, thread_name_prefix="turn")
@@ -92,22 +95,34 @@ def _verify_ingress_signature(request: Request, raw: bytearray) -> None:
 
 
 async def _deliver(raw: bytes, sig: str) -> str | None:
-    """Entrega o callback; devolve o motivo da falha, ou None."""
+    """Entrega o callback, repetindo falha transitoria; devolve o motivo da falha, ou None."""
     url = os.environ.get("LATE_WEBHOOK_URL")
-    if not url:  # LATE receiver ainda nao existe (Fase 0) - no-op
-        return None
+    if not url:
+        return "callback desligado: LATE_WEBHOOK_URL ausente"
+    failure = "callback indisponivel"
     try:
         async with asyncio.timeout(CALLBACK_TIMEOUT_SECONDS), httpx.AsyncClient(
             timeout=CALLBACK_TIMEOUT_SECONDS, verify=llm.SSL_CONTEXT
         ) as client:
-            response = await client.post(
-                url,
-                content=raw,
-                headers={"content-type": "application/json", "x-webhook-signature": sig},
-            )
-            return None if response.is_success else f"callback recusado status={response.status_code}"
-    except (TimeoutError, httpx.RequestError):
-        return "callback indisponivel"
+            for wait in CALLBACK_WAITS:
+                await asyncio.sleep(wait)
+                try:
+                    response = await client.post(
+                        url,
+                        content=raw,
+                        headers={"content-type": "application/json", "x-webhook-signature": sig},
+                    )
+                except httpx.RequestError:
+                    failure = "callback indisponivel"
+                    continue
+                if response.is_success:
+                    return None
+                failure = f"callback recusado status={response.status_code}"
+                if not llm._is_transient(response.status_code):
+                    break
+    except (TimeoutError, httpx.InvalidURL):
+        pass
+    return failure
 
 
 async def _process(

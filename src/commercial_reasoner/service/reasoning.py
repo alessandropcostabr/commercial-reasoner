@@ -115,7 +115,7 @@ def _pending_notice(topic: str, req: ReasonRequest) -> str:
     O tópico vem do gerador sem revisão: só sai se for um trecho contínuo da
     mensagem atual do cliente (artigo inicial à parte), senão vira a frase genérica.
     """
-    topic = _echoed_topic(topic, req)
+    topic = _notice_topic(topic, req)
     if topic:
         return f"Sobre {topic[0].lower()}{topic[1:]}, preciso confirmar com a equipe."
     return _REVIEW_TEXT
@@ -133,6 +133,17 @@ def _echoed_topic(topic: str, req: ReasonRequest) -> str | None:
     if len(topic) <= 60 and re.fullmatch(r"[^\W\d_]+(?: [^\W\d_]+)*", topic) and echoed:
         return topic
     return None
+
+
+# ponytail: lista fechada; "pago", "começo" e "ganho" ficam fora porque também são nomes ("curso pago").
+_FIRST_PERSON = re.compile(
+    r"\b(?:eu|me|mim|comigo|meus?|minhas?|vou|quero|posso|consigo|preciso|tenho|sou|estou|aprendo|recebo|faco)\b")
+
+
+def _notice_topic(topic: str, req: ReasonRequest) -> str | None:
+    """O tópico ecoado, se couber na voz do atendente ("sobre o que eu vou aprender" não cabe)."""
+    echoed = _echoed_topic(topic, req)
+    return None if echoed and _FIRST_PERSON.search(_plain(echoed)) else echoed
 
 
 # Atributos de conteúdo do curso: sem fonte, são falta de fonte, não pedido a encaminhar.
@@ -985,7 +996,7 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
             return finish(_HANDOFF_TEXT, decide(q, p, outcome="escalate"), Outcome.ESCALATE)
         if topic:
             # No promise of contact: an unresolved question is not a handoff receipt.
-            echoed = _echoed_topic(topic, req)
+            echoed = _notice_topic(topic, req)
             notice = f"Não tenho informação confirmada sobre {echoed}." if echoed else _QUALIFIED_HOLD
             if not draft:
                 return finish(notice, final_plan, Outcome.CONTINUE, gen, topic, fallback="pending_notice")

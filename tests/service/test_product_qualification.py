@@ -1583,6 +1583,13 @@ def test_v1_a_real_unsourced_question_still_becomes_a_pending(message, kind, top
     assert out["pending"]["reason"] == "missing_source"
 
 
+def test_v1_the_notice_does_not_echo_the_customers_first_person():
+    # Real conversation: "Não tenho informação confirmada sobre o que eu vou aprender."
+    out = call(_opening("Ótimo! e o que eu vou aprender?"), kind="factual", draft="", pending="o que eu vou aprender")
+    assert out["response_text"] == "Não tenho informação segura para responder a esse ponto agora."
+    assert out["pending"] == {"topic": "o que eu vou aprender", "reason": "missing_source"}
+
+
 # --- Medição real (gpt-6-luna, revisão low) sobre #58 ---
 def test_v1_prompts_say_that_declaring_data_or_wanting_to_advance_is_discovery_not_a_direct_request():
     from commercial_reasoner.service import llm

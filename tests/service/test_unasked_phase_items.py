@@ -6,7 +6,7 @@ import json
 from types import SimpleNamespace
 
 from test_empty_draft_and_refusal import (
-    DECLINE, NO_CONFLICT, NO_OFF_TOPIC, RAW_DURATION, REFUSAL_MESSAGE, SUPPORTED, _age_turn, _kinds, _turn,
+    DECLINE, NO_CONFLICT, NO_OFF_TOPIC, REFUSAL_MESSAGE, SUPPORTED, _age_turn, _kinds, _turn,
 )
 from test_product_qualification import payload
 
