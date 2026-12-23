@@ -79,3 +79,12 @@ def test_discards_empty_text():
         return [FactCandidate(category="objection", source="client", text="   ")]
 
     assert extract_by_llm("qualquer sentenca", llm_extract=empty_llm) == []
+
+
+def test_falha_do_extrator_e_registrada_sem_a_fala_do_cliente(caplog):
+    def broken_llm(sentence: str) -> list[FactCandidate]:
+        raise RuntimeError(f"provedor recusou: {sentence}")
+
+    assert extract_by_llm("vou pensar, meu CPF e segredo", llm_extract=broken_llm) == []
+    assert "RuntimeError" in caplog.text
+    assert "segredo" not in caplog.text

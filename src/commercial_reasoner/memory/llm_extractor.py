@@ -1,6 +1,9 @@
+import logging
 from typing import Callable, Optional
 
 from .types import FactCandidate
+
+_logger = logging.getLogger(__name__)
 
 LLMExtractFn = Callable[[str], list[FactCandidate]]
 
@@ -17,7 +20,9 @@ def extract_by_llm(sentence: str, llm_extract: Optional[LLMExtractFn]) -> list[F
 
     try:
         candidates = llm_extract(sentence)
-    except Exception:
+    except Exception as error:
+        # So o tipo: a mensagem do provedor pode repetir a fala do cliente.
+        _logger.warning("llm_extract_failed error=%s", type(error).__name__)
         return []
 
     # O LLM roda sobre a fala do CLIENTE (superficie de prompt injection): a saida so

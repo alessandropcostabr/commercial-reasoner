@@ -1,20 +1,24 @@
+import math
 import re
 from dataclasses import dataclass
 from typing import Optional
 
 from .types import AuditRecord, CanonicalFacts, Fact, PricePoint
 
-# Formato pt-BR. Duas alternativas por proposito: com separador de milhar COMPLETO
-# ("1.200") ou sequencia livre de digitos ("1200") - o `*` do regex antigo casava so
-# os 3 primeiros digitos de "1200" e truncava pra 120 (achado C-2).
-_PT_BR_NUMBER = r"\d{1,3}(?:\.\d{3})+(?:,\d{2})?|\d+(?:,\d{2})?"
+# O numero INTEIRO, com todos os separadores e o multiplicador ("2,5 mil"). Casar so um
+# pedaco valido liberaria "R$ 100,5" ou "R$ 100 mil" como 100; a forma e julgada depois,
+# em `parse_number`.
+_NUMBER = r"(?<!\d)(?<!\d[.,])\d+(?:[.,]\d+)*(?:[\s*_]*(?:mil|k|milh[aã]o|milh[oõ]es)\b)?"
+# Tolera a marcacao que o modelo poe entre o simbolo e o valor ("R$ **100**", "R$: 100"),
+# so na mesma linha: em "R$:\n1 - ..." o 1 e o marcador da lista.
+_MONEY = rf"R\$(?:\s*|(?:[^\S\n]|[*_:])*)({_NUMBER})"
 
 # Numero ancorado em marcador de valor (R$ ou %) - usado na fala do AGENTE.
-_NUMBER_RE = re.compile(rf"R\$\s*({_PT_BR_NUMBER})|({_PT_BR_NUMBER})\s*%")
+_NUMBER_RE = re.compile(rf"{_MONEY}|({_NUMBER})[\s*_]*%", re.IGNORECASE)
 
 # Qualquer numero, com ou sem marcador - usado so na fala do CLIENTE, onde nenhum
 # numero pode escapar da checagem anti-injecao (achado C-3).
-_ANY_NUMBER_RE = re.compile(_PT_BR_NUMBER)
+_ANY_NUMBER_RE = re.compile(_NUMBER, re.IGNORECASE)
 
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
 
@@ -37,12 +41,20 @@ _MODALITY_KEYWORDS: dict[str, tuple[str, ...]] = {
 
 
 def parse_number(raw: str) -> float:
-    cleaned = raw.replace("R$", "").replace("%", "").strip()
-    if "," in cleaned:
-        cleaned = cleaned.replace(".", "").replace(",", ".")
-    else:
-        cleaned = cleaned.replace(".", "")
-    return float(cleaned)
+    """Valor em pt-BR ("1.200,50") ou com ponto decimal ("100.50").
+
+    Forma ambigua ("1.200.00", "1,200.00") ou com multiplicador vira NaN, que nao e igual
+    a nenhum valor canonico: o gate bloqueia em vez de adivinhar. "1 mil" nao e convertido
+    porque o resto pode vir depois ("1 mil e duzentos").
+    """
+    if re.search(r"mil|k", raw, re.IGNORECASE):
+        return math.nan
+    digits = re.sub(r"[^\d.,]", "", raw)
+    if re.fullmatch(r"(?:\d+|\d{1,3}(?:\.\d{3})+)(?:,\d+)?", digits):
+        digits = digits.replace(".", "").replace(",", ".")
+    elif not re.fullmatch(r"\d+\.\d+", digits):
+        return math.nan
+    return float(digits)
 
 
 def extract_numbers(text: str) -> list[float]:
@@ -119,14 +131,20 @@ _FAMILY_ALIASES: dict[str, tuple[str, ...]] = {
 # de outra parte da frase. Palavra de modalidade entre a conta e o R$ nao e
 # coberta - ceiling documentado.
 _PLAN_RE = re.compile(
-    rf"(\d+)\s*(?:x|vezes?|parcelas?)\b(?:\s+(?:de|por|a|no|valor|em)){{0,4}}\s*R\$\s*({_PT_BR_NUMBER})",
+    rf"(?<!\d)(\d+)\s*(?:x|vezes?|parcelas?)\b(?:\s+(?:de|por|a|no|valor|em)){{0,4}}\s*{_MONEY}",
     re.IGNORECASE,
 )
-_ENTRADA_RE = re.compile(rf"entrada\s*(?:de\s+)?R\$\s*({_PT_BR_NUMBER})", re.IGNORECASE)
+# "12x sem juros de R$ 100". So `de` liga a parcela: em "sem juros no valor de R$ 1.200" o
+# valor e o total.
+_QUALIFIED_PLAN_RE = re.compile(
+    rf"(?<!\d)(\d+)\s*(?:x|vezes?|parcelas?)(?:\s+(?:sem|juros|iguais|fixas|mensais|e)){{1,6}}\s+de\s+{_MONEY}",
+    re.IGNORECASE,
+)
+_ENTRADA_RE = re.compile(rf"entrada\s*(?:de\s+)?{_MONEY}", re.IGNORECASE)
 # Total AFIRMADO de um plano: "total de R$ 1.200". Consumido por CONTEXTO (a
 # palavra "total") + valor batendo o total canonico - nunca por valor solto,
 # senao "a vista fica R$ 1.200" (outra modalidade) seria liberado (achado Codex).
-_TOTAL_RE = re.compile(rf"total\s*(?:de\s+)?R\$\s*({_PT_BR_NUMBER})", re.IGNORECASE)
+_TOTAL_RE = re.compile(rf"total\s*(?:de\s+)?{_MONEY}", re.IGNORECASE)
 
 
 def _family_of(modality: str) -> Optional[str]:
@@ -207,6 +225,14 @@ def find_installment_exprs(sentence: str) -> list[InstallmentExpr]:
             )
         )
     return exprs
+
+
+def find_qualified_installment_exprs(sentence: str) -> list[InstallmentExpr]:
+    """Planos com qualificador ("12x sem juros de R$ X"), so para conferir a contagem."""
+    return [
+        InstallmentExpr(int(m.group(1)), parse_number(m.group(2)), m.span(), None, None)
+        for m in _QUALIFIED_PLAN_RE.finditer(sentence)
+    ]
 
 
 def find_total_exprs(sentence: str) -> list[tuple[float, tuple[int, int]]]:
