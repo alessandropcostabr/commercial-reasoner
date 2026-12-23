@@ -56,8 +56,9 @@ history as conversational context. The Python memory package contains structured
 extraction and audit primitives for applications that need them.
 
 See the [HTTP contract](./API_CONTRACT_LATE.md) for request fields, signing,
-timeouts, and callback delivery semantics. The [product qualification proposal](./API_QUALIFICATION_V1.md)
-describes an optional extension under review. Current releases reject these new fields.
+timeouts, and callback delivery semantics. The optional [product qualification v1](./API_QUALIFICATION_V1.md)
+extension is active only for requests that carry `qualification`; other requests keep the
+base contract.
 
 ## Business facts and safeguards
 
@@ -105,6 +106,22 @@ to exercise callbacks. Then run:
 ```sh
 uv run --locked --extra service uvicorn commercial_reasoner.service.app:app --host 127.0.0.1
 ```
+
+The service verifies the raw bytes, so send exactly the body you signed. This request
+works with the default stub (no model call) and returns `202`:
+
+```sh
+body='{"correlation_token":"3f0f9a52-6c0e-4a57-9a53-0d0c1f0f7a11","message":"Quanto custa o curso?","stage":"qualificacao","playbook":"","grounded_facts":{"prices":[{"modality":"upfront","value":1200}]}}'
+signature=$(printf '%s' "$body" | openssl dgst -sha256 -hmac "$LATE_ENGINE_INGRESS_SECRET" -binary | base64)
+curl -sS http://127.0.0.1:8000/reason -H "Webhook-Signature: $signature" --data-binary "$body"
+```
+
+The callback goes to `LATE_WEBHOOK_URL`, signed the same way with
+`LATE_WEBHOOK_SECRET` in the `x-webhook-signature` header. `GET /healthz` reports that
+the process is up. Logs that need attention: `turn_failed` and
+`qualification_turn_failed` (technical failure; a neutral callback was still built) and
+`callback recusado` / `callback indisponivel` (delivery failed), all with the
+`correlation_token` and no customer text.
 
 ## License
 

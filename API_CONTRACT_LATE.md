@@ -47,6 +47,7 @@ Corpo JSON:
 | `contact_context` | objeto fechado (ver abaixo) ou `null` | não | vida do contato no LATE; ausente (ou `null`) quando a chave do LATE está desligada |
 | `commercial_state` | objeto ou `null` | não | interesse atual (`interest.course`) e até 20 fatos (`facts`), limitados a 4 KiB em conjunto (§6) |
 | `knowledge` | até 5 itens (ver abaixo) ou `null` | não | itens **aprovados** da base de conhecimento do setor; fonte só de atributo descritivo |
+| `qualification` | objeto (nunca `null`) | não | qualificação por produto v1; exige `history`, `contact_context`, `commercial_state` e `playbook` explícitos ([forma e regras](./API_QUALIFICATION_V1.md)) |
 
 > **Forma EXATA de `grounded_facts`:** a engine rejeita chaves desconhecidas e coerção de tipos.
 > Enviar exatamente:
@@ -70,7 +71,10 @@ preserva essa evidência. Capacidade da turma não estabelece vagas restantes.
 `history` serve como contexto de conversa. O playbook global legado, a persona
 e a fala do cliente não comprovam atributos da oferta.
 
-O gate determinístico confere dinheiro e percentuais nos formatos suportados.
+O gate determinístico confere dinheiro (`R$`, em qualquer caixa e com marcação como
+`R$ **100**`) e percentuais (`%`), lendo o número com todos os decimais. Uma forma ambígua
+(`1.200.00`) ou com multiplicador (`R$ 1 mil`, `R$ 1k`) bloqueia a resposta. Num intervalo
+(`R$ 100 a 900`), só o número junto do `R$` é conferido.
 Valores em “reais”, número de parcelas sem `R$` e percentuais por extenso
 dependem da avaliação semântica. O consumidor aplica as regras de cotação,
 aprovação e entrega.
@@ -156,7 +160,8 @@ envelope não ganha a chave `knowledge_citations`.
 
 ## 3. Response — webhook (engine → LATE)
 
-O provedor opera com orçamento cumulativo de 225 segundos, incluindo os retries.
+O provedor opera com orçamento cumulativo de 225 segundos, contado desde o aceite,
+incluindo os retries e a espera na fila de turnos (32 simultâneos por processo).
 A entrega do callback tem orçamento independente de 10 segundos. Selecionar
 `COMMERCIAL_REASONER_LLM=llm` exige credencial e URL HTTPS válidas antes do
 `202`. O modo omitido usa o stub determinístico para testes de contrato.
@@ -179,6 +184,7 @@ de aplicar o resultado à conversa.
 | `state_update` | objeto | com `commercial_state` preenchido | `set` propõe fatos e `clear` lista os tipos a retirar do estado vigente (§6) |
 | `pending` | objeto ou `null` | com `commercial_state` preenchido | `topic` e `reason` (`missing_source`, `routing_rule` ou `knowledge_conflict`) quando há assunto pendente |
 | `knowledge_citations` | lista | só se o request trouxe `knowledge` | até 5 `{"id", "revision", "use": "support"\|"conflict"}`; sem `support` em `escalate` e no texto neutro de revisão |
+| `qualification_update` | objeto | só se o request trouxe `qualification` | mudanças, fase e próxima ação propostas ([forma e regras](./API_QUALIFICATION_V1.md)) |
 
 Grafia, obrigatoriedade, tipo e domínio de **cada** campo têm de ser fixados contra o envelope real
 (a validação estrita do LATE rejeita o que divergir).
@@ -186,7 +192,9 @@ Grafia, obrigatoriedade, tipo e domínio de **cada** campo têm de ser fixados c
 Em `escalate`, o consumidor encaminha a conversa à equipe humana sem enviar o
 `response_text`. O desfecho vale também para callbacks de uma versão anterior
 que contenham a resposta original. A engine emite a mensagem neutra após o gate,
-inclusive se a geração falhou sem produzir texto utilizável.
+inclusive se a geração falhou sem produzir texto utilizável ou se uma falha técnica
+interrompeu o turno. Com `qualification`, a falha técnica volta como `continue` com a
+ação `hold`.
 
 > **Medido (`contract.py::ResponseEnvelope`):** a engine implementa o schema de forma mais PERMISSIVA
 > que o ideal - `stage` string livre (echo), `rapport`/`bant`/`commitment_category` nullable e sempre
