@@ -673,7 +673,7 @@ def qualification_question(target: str, beneficiary: str | None, playbook: str |
     Closed questions of choice: the answer is a short declaration, while a bare yes/no is never evidence.
     """
     subject = "a pessoa que vai estudar" if beneficiary == "other" else "você"
-    student = "Essa pessoa" if beneficiary == "other" else "Você"
+    student = "Quem vai estudar" if beneficiary == "other" else "Você"
     slots = _slot_choice(playbook) if target == "schedule_preference" else None
     return {
         "beneficiary": "O curso é para você ou para outra pessoa?",
@@ -683,7 +683,7 @@ def qualification_question(target: str, beneficiary: str | None, playbook: str |
         "student_age": "Qual é a idade da pessoa que vai estudar?" if beneficiary == "other" else "Qual é a sua idade?",
         "payer": "Quem ficará responsável pelo pagamento?",
         # It presupposes no job: the experience question before it may have brought "do zero".
-        "goal": (f"O objetivo {'dessa pessoa' if beneficiary == 'other' else 'principal'} é trabalhar na área, "
+        "goal": (f"O objetivo {'de quem vai estudar' if beneficiary == 'other' else 'principal'} é trabalhar na área, "
                  "crescer na profissão ou aprender por interesse próprio?"),
         "experience": f"{student} já trabalha na área ou vai começar do zero?",
         "schedule_preference": (f"Qual horário funciona melhor para {subject}: {slots}?" if slots

@@ -2,6 +2,9 @@
 
 ## Em revisão
 
+- Pedido de matrícula e perguntas, sem mudança de contrato:
+  - "Quero me matricular agora", "quero garantir minha vaga", "quero matricular minha filha" e formas parecidas passam direto à equipe. Com condição, dúvida ou outra escola na mesma fala, a conversa segue.
+  - Quando o curso é para outra pessoa, as perguntas de experiência e de objetivo dizem "quem vai estudar" no lugar de "essa pessoa".
 - Perguntar depois de responder, sem mudança de contrato:
   - Em v1, a dúvida respondida com fonte fecha com a próxima pergunta em aberto da ficha. Antes a engine só respondia e a conversa parava. Não pergunta com foco aberto, recusa, pesquisa, impedimento ou pendência, nem quando não conseguiu responder.
   - As perguntas de objetivo, experiência, horário e intenção viram escolha entre opções. A de horário usa a linha "Opções publicadas de horário" do playbook, com duas ou três opções.
