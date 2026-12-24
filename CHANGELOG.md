@@ -2,6 +2,7 @@
 
 ## Em revisão
 
+- Quando um item aprovado de `knowledge` responde à pergunta, a engine passa a copiar a resposta inteira, sem reescrever. O integrador pode então provar a origem do texto por igualdade. Sem mudança de contrato.
 - Pedido de matrícula e perguntas, sem mudança de contrato:
   - "Quero me matricular agora", "quero garantir minha vaga", "quero matricular minha filha" e formas parecidas passam direto à equipe. Com condição, dúvida ou outra escola na mesma fala, a conversa segue.
   - Quando o curso é para outra pessoa, as perguntas de experiência e de objetivo dizem "quem vai estudar" no lugar de "essa pessoa".
