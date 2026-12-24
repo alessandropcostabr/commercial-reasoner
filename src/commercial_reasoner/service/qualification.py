@@ -32,6 +32,7 @@ _DIRECT_GOAL_QUESTION = re.compile(
     r"|(?:seu objetivo|sua motivacao) (?:e|seria)"
     r"|o que (?:te|voce|essa pessoa) (?:trouxe|busca|interessa mais|motiva)"
     r"|o que (?:te|voce) (?:motivou|levou) (?:a |para )"
+    r"|o objetivo (?:principal|dessa pessoa) e"
     r"|por que (?:voce )?(?:quer|deseja|pretende|decidiu|resolveu|escolheu|se interessou|esta interessad[oa])"
     r"|(?:para|pra) que (?:voce )?(?:quer|pretende|vai usar))\b"
 )

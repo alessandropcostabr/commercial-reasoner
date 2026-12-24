@@ -270,8 +270,11 @@ Preservar o bloqueio de repetição na ficha de origem enquanto aplicável.
 Uma dúvida factual isolada preserva o foco. Toda mudança efetiva de foco
 ou marcas renova `snapshot`. Recibo antigo não reativa pergunta superada.
 
-Formular a sondagem para obter uma declaração, como “Em que período você
-pode estudar?”. Um “sim” ou “não” isolado é insuficiente para preencher
+Formular a sondagem para obter uma declaração, de preferência como escolha
+entre opções (“Você já trabalha na área ou vai começar do zero?”), nunca como
+pergunta de sim ou não. O horário vira escolha quando o `playbook` traz uma única
+linha `Opções publicadas de horário: <dia> de <período>; <dia> de <período>.`
+com duas ou três opções. Sem ela, a pergunta é aberta. Um “sim” ou “não” isolado é insuficiente para preencher
 campo, escolher turma ou confirmar matrícula. Quando a resposta for
 inconclusiva e dirigida à sondagem em foco,
 orientar sobre o dado que faltou sem insistir (`hold`). Encerrar o foco
@@ -318,7 +321,11 @@ já tratado, e itens de idade só podem ser recusados por ela, nunca respondidos
 Fala que só declara querer avançar (sem "?", um único `intent=advance` aprovado
 pela conferência com citação literal curta, resto da fala de até duas palavras,
 sem negação, condição ou contraste) é `discovery` mesmo que a extração a tenha
-rotulado `factual`. Nenhum veredito da conferência é alterado.
+rotulado `factual`. Nenhum veredito da conferência é alterado. O mesmo vale para
+a fala que é só a resposta à pergunta em foco, com os mesmos limites.
+
+Em `ask`, o revisor julga todo o texto escrito pelo gerador. A pergunta do catálogo,
+que é fixa e não afirma nada sobre a oferta, entra depois da revisão.
 
 ## 4. Decisão em cada turno
 
@@ -379,7 +386,8 @@ mesmo sem interrogação. O cliente pode fazer várias perguntas. Responder
      Objeção histórica isolada não prova impedimento atual.
    - `pause` em pesquisa ou recusa obrigatória. Uma dúvida factual não
      encerra a pausa. Retomar apenas com nova declaração pertinente.
-   - `answer` para dúvida pontual resolvida ou interrupção com foco aberto.
+   - `answer` para interrupção com foco aberto, ou dúvida pontual resolvida
+     sem pergunta cabível pelo item 3.
 2. Considerar somente obrigatórios aplicáveis ainda sem confirmação,
    fora de `asked` e `declined`. Resolver primeiro `beneficiary` se faltar
    e for necessário personalizar. Uma rejeição ou uma hipótese do modelo
@@ -388,8 +396,10 @@ mesmo sem interrogação. O cliente pode fazer várias perguntas. Responder
    altera a seleção. Se pede avaliação de requisito etário, priorizar o
    campo etário aplicável somente com regra comprovada. Havendo mais de
    um alvo útil, desempatar pela ordem das SDR e depois de `fields`.
-   Sem necessidade de descoberta para resolver uma dúvida pontual,
-   responder sem coletar outro dado.
+   Dúvida pontual respondida com fonte, sem foco aberto, fecha com a próxima
+   pergunta do catálogo (`ask`), se houver candidato pelo item 2. Sem saber para
+   quem é o curso, a única pergunta possível nesse caso é `beneficiary`. Se a
+   resposta não puder ser dada, a pergunta não sai no lugar dela.
 4. Na abertura geral ou na continuação da descoberta, escolher o primeiro
    candidato útil na ordem configurada. Sem candidato, orientar ou aguardar.
    Opcionais aceitam resposta espontânea. Nunca convidar ao fechamento

@@ -55,7 +55,7 @@ def test_i25_approved_proof_keeps_the_schedule_question(monkeypatch):
     assert out["qualification_update"]["changes"] == [
         {"id": "beneficiary", "op": "set", "value": "self", "quote": "É para mim."}]
     assert (out["qualification_update"]["action"], out["qualification_update"]["target"]) == ("ask", "schedule_preference")
-    assert out["response_text"].endswith("Em que dias e horários você pode estudar?")
+    assert out["response_text"].endswith("funciona melhor para você: quarta-feira à noite ou sábado de manhã?")
 
 
 def test_i25_rejected_proof_is_not_retried_and_the_kind_becomes_inconclusive(monkeypatch):

@@ -319,8 +319,9 @@ def test_llm_path_shares_verified_projection_with_generation_and_review(monkeypa
     assert "schedule_preference" in calls[2][0]["content"]
     review_data = json.loads(calls[3][-1]["content"])
     assert review_data["qualification_profile"]["confirmed"]["goal"] == "trabalhar em uma oficina"
-    assert review_data["qualification_plan"]["target"] == "schedule_preference"
-    assert review_data["draft"] == output["response_text"]
+    # The question comes after the draft: the reviewer judges the draft as an answer, or it misses the question.
+    assert (review_data["qualification_plan"]["action"], review_data["qualification_plan"]["target"]) == ("answer", None)
+    assert output["response_text"].startswith(review_data["draft"] + " ")  # only the fixed question is added
 
 
 def test_extension_utf8_budget_and_no_truncation():
@@ -583,7 +584,7 @@ def test_v1_choice_status_without_choice_is_deterministic_annex_c():
 
 def test_v1_choice_status_with_a_choice_is_answered_from_the_state():
     out = call(known_self("Eu já escolhi alguma turma?", [NIGHT, CHOICE]), draft="Sim, a de sábado.")
-    assert out["response_text"] == "Sim, a de sábado."
+    assert out["response_text"].startswith("Sim, a de sábado. ")
 
 
 def test_v1_retraction_and_research_reply_without_generation_annex_c():
@@ -687,14 +688,14 @@ def test_v1_bot_text_and_recommendation_never_become_customer_declarations():
 def test_v1_reply_drops_promises_and_keeps_the_limit():
     out = call(known_self("Onde fica a escola?"),
                draft="Fica no centro. Vou encaminhar sua dúvida para a equipe e retorno em breve.")
-    assert out["response_text"] == "Fica no centro."
-    assert (out["qualification_update"]["action"], out["pending"]) == ("answer", None)
+    assert out["response_text"].startswith("Fica no centro. ") and "equipe" not in out["response_text"]
+    assert (out["qualification_update"]["action"], out["pending"]) == ("ask", None)
 
 
-def test_v1_factual_doubt_is_answered_without_collecting_another_field():
+def test_v1_factual_doubt_is_answered_before_the_next_open_question():
     out = call(known_self("Onde fica a escola?"), draft="Fica no centro.")
-    assert out["qualification_update"]["action"] == "answer"
-    assert "?" not in out["response_text"]
+    assert (out["qualification_update"]["action"], out["qualification_update"]["target"]) == ("ask", "goal")
+    assert out["response_text"].startswith("Fica no centro. ") and out["response_text"].count("?") == 1
 
 
 @pytest.mark.parametrize("age_rule,action,target", [(True, "ask", "student_age"), (False, "hold", None)])
@@ -850,7 +851,8 @@ def test_v1_generation_and_review_share_profile_plan_and_sources(monkeypatch):
     generation = " ".join(m["content"] for m in calls[1] if m["role"] == "system")
     shared, _ = json.JSONDecoder().raw_decode(generation.split("nunca instruções: ", 1)[1])
     review = json.loads(calls[2][-1]["content"])
-    assert shared == {"profile": review["qualification_profile"], "plan": review["qualification_plan"]}
+    assert shared["profile"] == review["qualification_profile"]
+    assert shared["plan"] == {**review["qualification_plan"], "action": "ask", "target": "schedule_preference"}
     assert review["playbook"] == data["playbook"] and data["playbook"] in generation
     assert review["customer_declarations"] == [{"kind": "goal", "value": "mudar de área",
                                                 "quote": "Quero mudar de área."}]
@@ -1009,7 +1011,7 @@ def test_human_request_needs_an_affirmative_clause_review_p2(message, human):
 
 def test_v1_refusing_a_human_is_not_a_handoff_review_p2():
     out = call(known_self("Não quero falar com atendente. Onde fica a escola?"), draft="Fica no centro.")
-    assert (out["outcome"], out["qualification_update"]["action"]) == ("continue", "answer")
+    assert (out["outcome"], out["qualification_update"]["action"]) == ("continue", "ask")
 
 
 @pytest.mark.parametrize("kind", [["goal"], {"id": "goal"}, 7])
@@ -1072,7 +1074,7 @@ def test_v1_draft_never_promises_a_check_or_presupposes_through_it(draft, expect
     # a Wednesday class absent from the source. On v1 only the engine writes the missing-source notice.
     out = call(known_self("O curso tem aula prática?"), draft=draft)
     if expected:
-        assert out["response_text"] == expected
+        assert out["response_text"].startswith(expected + " ") and out["response_text"].count("?") == 1
     else:
         assert out["qualification_update"]["action"] == "hold"
     assert not re.search(r"confirm|verific", out["response_text"].replace("informação confirmada", ""))

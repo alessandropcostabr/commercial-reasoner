@@ -2,6 +2,11 @@
 
 ## Em revisão
 
+- Perguntar depois de responder, sem mudança de contrato:
+  - Em v1, a dúvida respondida com fonte fecha com a próxima pergunta em aberto da ficha. Antes a engine só respondia e a conversa parava. Não pergunta com foco aberto, recusa, pesquisa, impedimento ou pendência, nem quando não conseguiu responder.
+  - As perguntas de objetivo, experiência, horário e intenção viram escolha entre opções. A de horário usa a linha "Opções publicadas de horário" do playbook, com duas ou três opções.
+  - A resposta curta à pergunta em foco ("para mim") segue como declaração mesmo quando a extração a rotula `factual`.
+  - O revisor julga o texto do gerador sem a pergunta fixa do catálogo, que derrubava resposta com fonte. Também aceita o parentesco dito na conversa, a resposta só sobre a turma indicada e a condição do playbook que restringe o preço publicado ("com pontualidade").
 - Condução da conversa de venda, sem mudança de contrato:
   - Em v1, o gerador recebe as técnicas de `hermes-alma/` (ouvir, responder, dar valor com um fato que tem fonte) e uma instrução por `action`. Antes só recebia restrições. Urgência, escassez, promessa de resultado e pressão são proibidas.
   - Uma pergunta no rascunho v1 sai sozinha. Antes derrubava a resposta inteira.

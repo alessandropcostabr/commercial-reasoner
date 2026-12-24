@@ -383,8 +383,11 @@ def project(qualification: Qualification, facts=(), changes=(), *, changed_kinds
 
 
 def decide(q: Qualification, projection: Projection, *, outcome="continue",
-           blocked=False, factual=False, discovery=False, priority=None) -> QualificationUpdate:
+           blocked=False, factual=False, discovery=False, priority=None,
+           follow_up=False) -> QualificationUpdate:
     """Propose a phase/action for verified inputs, without claiming any delivery.
+
+    `follow_up`: the answer to a doubt closes with the next question still open, when there is one.
 
     Caller must verify the final wording and bind the callback to the persisted request.
     """
@@ -398,9 +401,9 @@ def decide(q: Qualification, projection: Projection, *, outcome="continue",
         action = "hold"
     elif p.confirmed.get("intent") == "research" or any(field in p.missing for field in p.declined):
         action = "pause"
-    elif factual or p.focus is not None:
+    elif p.focus is not None or (factual and not (follow_up and p.eligible)):
         action = "answer"
-    elif discovery and p.eligible:
+    elif (discovery or follow_up) and p.eligible:
         action = "ask"
         target = ("beneficiary" if "beneficiary" in p.eligible else
                   priority if priority in p.eligible else p.eligible[0])
@@ -477,14 +480,33 @@ _NOT_A_PLAIN_DECLARATION = frozenset({
 })
 
 
+# What may surround a declaration without asking anything. A closed list, because two words are enough for a
+# request ("quanto custa", "aceita pix"): an unknown word keeps the label of the extractor.
+_ASKS_NOTHING = _BRIEF_CONFIRMATION | frozenset({
+    "oi", "ola", "gostei", "adorei", "amei", "legal", "que", "maravilha", "eu", "ela", "ele", "a", "o", "as", "os",
+    "um", "uma", "para", "pra", "por", "de", "do", "da", "em", "no", "na", "minha", "meu", "vou", "vai", "quer",
+    "quero", "seria",
+})
+
+
+_INTERROGATIVES = frozenset({"quanto", "quantos", "quantas", "qual", "quais", "quando", "onde", "como", "quem"})
+
+
+def _asks_nothing(message: str, quote: str) -> bool:
+    if _INTERROGATIVES.intersection(re.findall(r"[a-z0-9]+", _plain(quote))):
+        return False  # a broad quote can swallow the request
+    rest = re.findall(r"[a-z0-9]+", _plain(message.replace(quote, " ", 1)))
+    return len(rest) <= 2 and _ASKS_NOTHING.issuperset(rest)
+
+
 def declares_only_advance(message: str, changes, facts, clear) -> bool:
     """The message only declares that the person wants to move on: nothing else was extracted or asked.
 
     A narrow structural reading used to settle the `factual` label of the extractor (it oscillates between
     `factual` and `discovery` for the same words): no question mark, the one approved item is
     `intent=advance` with a literal short quote, and what is left of the message besides that quote is at
-    most two words, none of them a negation, condition or contrast. A direct request has more words than
-    that; anything not clearly in this shape keeps the label as it came.
+    most two words that ask nothing. No negation, condition or contrast anywhere; anything not clearly in
+    this shape keeps the label as it came.
     """
     if "?" in message or facts or clear or len(changes) != 1:
         return False
@@ -492,9 +514,20 @@ def declares_only_advance(message: str, changes, facts, clear) -> bool:
     if (change.id, change.op, change.value) != ("intent", "set", "advance") or change.quote not in message:
         return False
     words = lambda text: re.findall(r"[a-z0-9]+", _plain(text))  # noqa: E731
-    rest = message.replace(change.quote, " ", 1)
-    return (len(words(change.quote)) <= 4 and len(words(rest)) <= 2
+    return (len(words(change.quote)) <= 4 and _asks_nothing(message, change.quote)
             and not _NOT_A_PLAIN_DECLARATION.intersection(words(message)))
+
+
+def answers_only_the_focus(q: Qualification, message: str, changes, facts, clear) -> bool:
+    """The message is just the answer to the open question, so nothing in it is a doubt or a request.
+
+    Same narrow structural reading as `declares_only_advance`: one approved item, the one in focus, whose
+    literal quote leaves at most two words out, none of them a request, and no question mark.
+    """
+    said = [(c.id, c.quote) for c in changes if c.op == "set"] + [(f.kind, f.evidence.quote) for f in facts]
+    if "?" in message or clear or len(said) != 1 or len(changes) + len(facts) != 1 or said[0][0] != q.focus:
+        return False
+    return _asks_nothing(message, said[0][1])
 
 
 def corrects_current(q: Qualification, facts, field: str, value) -> bool:
@@ -617,9 +650,31 @@ def verified_conflict_notice(field: str) -> str:
         field, "Esse dado é diferente do que consta no cadastro, e por aqui não consigo alterá-lo.")
 
 
-def qualification_question(target: str, beneficiary: str | None) -> str:
-    """Use one catalog question; never interpolate untrusted profile values."""
+# The integrator renders the published class times as this exact line of the playbook, from a closed vocabulary.
+_DAY = r"(?:segunda-feira|terça-feira|quarta-feira|quinta-feira|sexta-feira|sábado|domingo)"
+_SLOT = rf"{_DAY} de (?:manhã|tarde|noite)"
+_PUBLISHED_SLOTS = re.compile(rf"^Opções publicadas de horário: ({_SLOT}(?:; {_SLOT})*)\.$", re.MULTILINE)
+
+
+def _slot_choice(playbook: str | None) -> str | None:
+    """Two or three published times as a choice. One would make a yes/no question, which no answer to a
+    bare yes can record; more than three would be a form."""
+    lines = _PUBLISHED_SLOTS.findall(playbook or "")
+    slots = [re.sub(r" de (tarde|noite)$", r" à \1", slot) for slot in lines[0].split("; ")] if len(lines) == 1 else []
+    if len(slots) not in (2, 3):
+        return None
+    *others, last = slots
+    return f"{', '.join(others)} ou {last}"
+
+
+def qualification_question(target: str, beneficiary: str | None, playbook: str | None = None) -> str:
+    """Use one catalog question; never interpolate untrusted profile values.
+
+    Closed questions of choice: the answer is a short declaration, while a bare yes/no is never evidence.
+    """
     subject = "a pessoa que vai estudar" if beneficiary == "other" else "você"
+    student = "Essa pessoa" if beneficiary == "other" else "Você"
+    slots = _slot_choice(playbook) if target == "schedule_preference" else None
     return {
         "beneficiary": "O curso é para você ou para outra pessoa?",
         "contact_name": "Como posso chamar você?",
@@ -627,8 +682,11 @@ def qualification_question(target: str, beneficiary: str | None) -> str:
         "age_eligible": f"{subject.capitalize()} atende ao requisito de idade informado?",
         "student_age": "Qual é a idade da pessoa que vai estudar?" if beneficiary == "other" else "Qual é a sua idade?",
         "payer": "Quem ficará responsável pelo pagamento?",
-        "goal": "O que essa pessoa busca com o curso?" if beneficiary == "other" else "O que você busca com o curso?",
-        "experience": "Qual é a experiência da pessoa que vai estudar na área?" if beneficiary == "other" else "Qual é sua experiência na área?",
-        "schedule_preference": f"Em que dias e horários {subject} pode estudar?",
-        "intent": "Você está só pesquisando, ainda pensando ou já quer avançar?",
+        # It presupposes no job: the experience question before it may have brought "do zero".
+        "goal": (f"O objetivo {'dessa pessoa' if beneficiary == 'other' else 'principal'} é trabalhar na área, "
+                 "crescer na profissão ou aprender por interesse próprio?"),
+        "experience": f"{student} já trabalha na área ou vai começar do zero?",
+        "schedule_preference": (f"Qual horário funciona melhor para {subject}: {slots}?" if slots
+                                else f"Em que dias e horários {subject} pode estudar?"),
+        "intent": "Você já quer avançar ou ainda está pesquisando?",
     }[target]

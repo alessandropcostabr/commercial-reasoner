@@ -35,7 +35,7 @@ from .contract import (
 )
 from .product_qualification import (
     AFFIRMATIVE, AGE_FIELDS, BRIEF_ACTS, HEDGED, STATE_FIELDS, QualificationUpdate, bare_reply, brief_reply, decide,
-    misattributed, project, qualification_question, supported_changes,
+    answers_only_the_focus, misattributed, project, qualification_question, supported_changes,
     _same_value, corrects_current, refusal_holds,
     verified_conflict_notice,
 )
@@ -825,6 +825,8 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
         blocked = hard_block or proposal.kind == "inconclusive" or brief
 
     kind = proposal.kind if proposal else "blocked"
+    if kind == "factual" and not blocked and answers_only_the_focus(q, req.message, changes, changed, clear):
+        kind = "discovery"
     reply = bare_reply(req.message)
     price_invite = False
     last_bot = req.history[-1].text if req.history and req.history[-1].role == "bot" else None
@@ -894,8 +896,17 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
         kind in {"recommendation", "age_question"} and priority in p.eligible)
     if kind == "age_question" and proposal and not proposal.age_rule:
         blocked = True
+    # A doubt gets its answer and then the next open question; never after a brief reply, which asked nothing.
+    # Nothing personal is asked before knowing who the course is for: "você já trabalha na área?" would guess it.
+    follow_up = (not discovery and kind in {"factual", "recommendation"} and not act
+                 and proposal.kind in {"factual", "recommendation"} and not brief_reply(req.message)
+                 and ("beneficiary" in p.confirmed or "beneficiary" in p.eligible))
     plan = decide(q, p, blocked=blocked, factual=not discovery, discovery=discovery,
-                  priority=priority)
+                  priority=priority, follow_up=follow_up)
+    if follow_up and plan.target in AGE_FIELDS and not proposal.age_rule:
+        # Without the published rule the age is not asked, and the answer still goes out alone.
+        plan = decide(q, p, blocked=blocked, factual=True)
+    req._follow_up = follow_up = follow_up and plan.action == "ask"
     if plan.action == "ask" and plan.target in AGE_FIELDS and (not proposal or not proposal.age_rule):
         plan = decide(q, p, blocked=True)
     if plan.action == "offer" and not advancing and any(
@@ -933,7 +944,7 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
     spoiled = real_spoil = False
     # The customer only declared something: asked nothing, so nothing is left unanswered if a step is
     # carried by the engine's own sentence.
-    asks_nothing = (proposal is not None and (proposal.kind == "discovery" or act is not None)
+    asks_nothing = (proposal is not None and (kind == "discovery" or act is not None)
                     and "?" not in req.message)
     quiet = asks_nothing and verify is not None
     # A hold that blocks nothing (no refusal, conflict or impediment): there is just nothing to ask or offer.
@@ -1002,15 +1013,18 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
             if missing_duration:
                 return finish(_DURATION_NOTICE, final_plan, topic=req.message.strip(), fallback="missing_duration")
             return finish(_QUALIFIED_HOLD, final_plan, fallback="duration_review")
-        # The model supplies declarative text only. The catalog supplies the single
-        # allowed solicitation. The reviewer sees the exact resulting text.
+        # The model supplies declarative text only, and the reviewer judges all of it. The catalog supplies the
+        # single allowed solicitation, which claims nothing: reviewed along, it vetoed answers that had a source.
         draft = _without_forward_promise(_without_questions(draft), _V1_PROMISE)
         drafted = bool(draft)
-        if final_plan.action == "ask":
+        judged = draft
+        if final_plan.action == "ask" and (drafted or not follow_up):
+            # Without an answer, the question would talk over what the customer asked.
             draft = " ".join(filter(None, (draft, qualification_question(
-                final_plan.target, p.confirmed.get("beneficiary")))))
+                final_plan.target, p.confirmed.get("beneficiary"), req.playbook))))
         elif final_plan.action == "offer":
-            draft = " ".join(filter(None, (draft, _HANDOFF_INVITE)))
+            # The invitation is judged along: celebrating the decision only makes sense next to it.
+            judged = draft = " ".join(filter(None, (draft, _HANDOFF_INVITE)))
         if check_response(draft, canonical).decision == "block":
             return finish(_HANDOFF_TEXT, decide(q, p, outcome="escalate"), Outcome.ESCALATE, fallback="financial_gate")
         if topic:
@@ -1020,7 +1034,7 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
             if not draft:
                 return finish(notice, final_plan, Outcome.CONTINUE, gen, topic, fallback="pending_notice")
         if draft and len(draft) <= 4000 and verify is not None:
-            review = verify(req, draft)
+            review = verify(req, judged or draft)
             vetoes += review is not None and not review.supported
             spoiled = spoiled or (drafted and not (review is not None and review.supported))
             if review is not None and review.supported:
@@ -1043,9 +1057,9 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
         text = _price_text(req)
         if text and check_response(text, canonical).decision != "block":
             return finish(text, plan, fallback="price_text")
-    if plan.action == "ask" and verify is not None and (not spoiled or quiet):
+    if plan.action == "ask" and not follow_up and verify is not None and (not spoiled or quiet):
         # No draft survived, but the plan is to ask: the catalog question states nothing about the offer.
-        return finish(qualification_question(plan.target, p.confirmed.get("beneficiary")), plan,
+        return finish(qualification_question(plan.target, p.confirmed.get("beneficiary"), req.playbook), plan,
                       fallback="engine_sentence")
     if plan.action == "offer" and quiet:
         return finish(_HANDOFF_INVITE, plan, fallback="engine_sentence")
