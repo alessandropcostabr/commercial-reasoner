@@ -1225,6 +1225,16 @@ def _parse_review(raw: str) -> ReplyReview | None:
     return ReplyReview(supported=data["supported"], asks_goal=data["asks_goal"])
 
 
+# Os mesmos nomes e a mesma conta que o gate financeiro ja confere (memory/numeric_guard.py). Sem
+# isto o revisor reprovava "10x de R$ X, total de R$ Y" certo: o "10x" nao aparece nos fatos.
+_MODALITY_NAMES = (
+    "Em grounded_facts.prices, modality nomeia a forma de pagamento e basta como fonte dela: upfront é à vista; "
+    "card_installment e card_total são a parcela e o total no cartão; installment_plan_downpayment, "
+    "installment_plan_installment e installment_plan_total são a entrada, a parcela e o total no boleto parcelado. "
+    "A quantidade de parcelas é comprovada pela conta (total menos entrada) dividido pela parcela.\n"
+)
+
+
 def llm_verify(req: ReasonRequest, draft: str) -> ReplyReview | None:
     started = perf_counter()
     # Sem playbook nem item citado, a afirmação de oferta não tem fonte possível.
@@ -1277,6 +1287,7 @@ def llm_verify(req: ReasonRequest, draft: str) -> ReplyReview | None:
         "reprove o draft inteiro, inclusive quando escrito como '12x', em reais ou por extenso. "
         "Prazo de validade de oferta, pagamento ou matrícula nunca tem suporte. "
         "Calendário de aulas explícito no playbook pode ter suporte.\n"
+        f"{_MODALITY_NAMES if any(p.modality.startswith(('card_', 'installment_plan_')) for p in req.grounded_facts.prices) else ''}"
         f"{recommendation}"
         "asks_goal é verdadeiro somente se o draft contém uma pergunta sobre a motivação principal ou o "
         "uso pretendido. Perguntar se quer conhecer a profissão ou trabalhar na área é "

@@ -2,6 +2,11 @@
 
 ## Em revisão
 
+- Formas de pagamento, sem mudança de contrato. Perguntas como "posso pagar no boleto?" transferiam o atendimento com a resposta certa já escrita:
+  - O gate reconhece "R$ X de entrada", "a entrada é de R$ X" e "totalizando R$ X", e aceita uma frase com várias formas quando cada valor vem depois da sua forma e confere com ela. Qualquer sobra ou valor antes da forma continua bloqueando.
+  - O gate passa a bloquear o total errado de um plano que coincide com o preço de outra forma citada na mesma frase. Antes passava.
+  - O revisor recebe o significado das modalidades `card_*` e `installment_plan_*` e a conta da quantidade de parcelas, só quando há preço parcelado.
+  - O bloqueio do gate em turno v1 sai no log como `fallback=financial_gate`.
 - Entrega, latência e diagnóstico, sem mudança de contrato:
   - O callback se repete em falha de rede, 429 e 5xx, dentro dos mesmos 10 s. Antes um único `503` com `Retry-After` do LATE perdia a resposta pronta.
   - O parecer do revisor e a conferência de divergência rodam ao mesmo tempo. Só há uma chamada a mais quando o parecer vem indisponível ou inválido, caso em que a conferência antes nem começava.
