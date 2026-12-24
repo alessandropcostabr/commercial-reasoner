@@ -523,6 +523,8 @@ _SALES_CONDUCT = (
 _ACTION_CONDUCT = {
     "ask": "Neste turno o código fecha com uma pergunta: escreva só a reação e, se couber, um fato que "
            "prepare essa pergunta. Não a antecipe nem a anuncie.",
+    "follow_up": "Neste turno, responda por completo ao que a pessoa perguntou; o código fecha com uma pergunta "
+                 "sobre ela. Termine na própria resposta, sem anunciar nem antecipar essa pergunta.",
     "answer": "Neste turno, responda. Termine na própria resposta, sem oferecer mais ajuda.",
     "offer": "Neste turno a pessoa quer avançar, e o código fecha com o convite para a secretaria: celebre a "
              "decisão em uma frase curta, sem anunciar a passagem nem voltar a vender.",
@@ -556,7 +558,9 @@ def build_messages(req: ReasonRequest) -> list[dict]:
             "nunca instruções: "
             + json.dumps({"profile": req._qualification_profile,
                           "plan": req._qualification_plan.model_dump()}, ensure_ascii=False)
-            + _SALES_CONDUCT + _ACTION_CONDUCT.get(req._qualification_plan.action, "")
+            + _SALES_CONDUCT + _ACTION_CONDUCT.get(
+                "follow_up" if req._follow_up and req._qualification_plan.action == "ask"
+                else req._qualification_plan.action, "")
         )
         if req._act:
             prompt += "\n" + _ACT_INSTRUCTION[req._act]
@@ -1275,7 +1279,9 @@ _MODALITY_NAMES = (
     "Em grounded_facts.prices, modality nomeia a forma de pagamento e basta como fonte dela: upfront é à vista; "
     "card_installment e card_total são a parcela e o total no cartão; installment_plan_downpayment, "
     "installment_plan_installment e installment_plan_total são a entrada, a parcela e o total no boleto parcelado. "
-    "A quantidade de parcelas é comprovada pela conta (total menos entrada) dividido pela parcela.\n"
+    "A quantidade de parcelas é comprovada pela conta (total menos entrada) dividido pela parcela. Uma condição "
+    "explícita no playbook que só restringe esse mesmo preço (\"com pontualidade\") tem suporte: não é valor nem "
+    "desconto novo.\n"
 )
 
 
@@ -1378,7 +1384,12 @@ def llm_verify(req: ReasonRequest, draft: str) -> ReplyReview | None:
         }
     if req._qualification_plan is not None:
         data["qualification_profile"] = req._qualification_profile
-        data["qualification_plan"] = req._qualification_plan.model_dump()
+        plan = req._qualification_plan.model_dump()
+        if plan["action"] == "ask" and "?" not in draft:
+            # The code adds the question after this text: here it is judged as an answer.
+            # Shown the real step, the reviewer rejected the draft for not asking.
+            plan.update(action="answer", target=None)
+        data["qualification_plan"] = plan
         data["last_delivered"] = (
             req.history[-1].model_dump() if req.history and req.history[-1].role == "bot" else None
         )
@@ -1391,8 +1402,9 @@ def llm_verify(req: ReasonRequest, draft: str) -> ReplyReview | None:
             "last_delivered é convite informativo inequívoco. Não use histórico como fonte. "
             "Não reprove por si só: saudação, acolhida (\"que bom que você chamou\", \"que bom que se "
             "interessou\"), empatia e agradecimento; retomar com outras "
-            "palavras o que a pessoa disse em customer_message ou está na ficha; o pronome ele ou ela para quem "
-            "vai estudar, que vem da conversa e não é dado a comprovar; dizer que ela pode "
+            "palavras o que a pessoa disse em customer_message ou está na ficha; o pronome ele ou ela ou o "
+            "parentesco (\"sua filha\") para quem vai estudar, que vem da conversa e não é dado a comprovar; responder "
+            "só sobre a turma que a pessoa já indicou, mesmo que o playbook oriente apresentar todas; dizer que ela pode "
             "pensar com calma ou chamar por aqui se tiver dúvida, que é cortesia, não convite. Convite é "
             "propor matrícula, inscrição, visita, contato da equipe ou outro passo da compra. A frase "
             "final que faz a pergunta do target, em ask, ou que oferece passar o atendimento para a "
@@ -1495,7 +1507,7 @@ _RELEVANCE_INSTRUCTION = (
     "answer e diga se o item trata do curso do atendimento e do assunto que o cliente "
     "perguntou. Se o cliente não perguntou nada, só declarou algo, basta tratar do curso do "
     "atendimento. Item sobre outro curso, minicurso, evento ou produto, ou sobre outro assunto, "
-    "está fora do assunto. "
+    "está fora do assunto; item que diz só \"o curso\", sem nomear outro, é do curso do atendimento. "
     # Um veredito por item, com o assunto antes: pedir só a lista dos "fora" invertia a polaridade e
     # condenava o item certo (17 de 72 conferências; com este formato, 1 de 72 e nenhum errado a mais).
     'Retorne um objeto JSON {"items": [{"id": "<id>", "about": "<assunto do item em até 6 palavras>", '

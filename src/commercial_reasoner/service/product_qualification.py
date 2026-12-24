@@ -383,8 +383,11 @@ def project(qualification: Qualification, facts=(), changes=(), *, changed_kinds
 
 
 def decide(q: Qualification, projection: Projection, *, outcome="continue",
-           blocked=False, factual=False, discovery=False, priority=None) -> QualificationUpdate:
+           blocked=False, factual=False, discovery=False, priority=None,
+           follow_up=False) -> QualificationUpdate:
     """Propose a phase/action for verified inputs, without claiming any delivery.
+
+    `follow_up`: the answer to a doubt closes with the next question still open, when there is one.
 
     Caller must verify the final wording and bind the callback to the persisted request.
     """
@@ -398,9 +401,9 @@ def decide(q: Qualification, projection: Projection, *, outcome="continue",
         action = "hold"
     elif p.confirmed.get("intent") == "research" or any(field in p.missing for field in p.declined):
         action = "pause"
-    elif factual or p.focus is not None:
+    elif p.focus is not None or (factual and not (follow_up and p.eligible)):
         action = "answer"
-    elif discovery and p.eligible:
+    elif (discovery or follow_up) and p.eligible:
         action = "ask"
         target = ("beneficiary" if "beneficiary" in p.eligible else
                   priority if priority in p.eligible else p.eligible[0])
@@ -495,6 +498,19 @@ def declares_only_advance(message: str, changes, facts, clear) -> bool:
     rest = message.replace(change.quote, " ", 1)
     return (len(words(change.quote)) <= 4 and len(words(rest)) <= 2
             and not _NOT_A_PLAIN_DECLARATION.intersection(words(message)))
+
+
+def answers_only_the_focus(q: Qualification, message: str, changes, facts, clear) -> bool:
+    """The message is just the answer to the open question, so nothing in it is a doubt or a request.
+
+    Same narrow structural reading as `declares_only_advance`: one approved item, the one in focus, whose
+    literal quote leaves at most two words of the message out, and no question mark.
+    """
+    said = [(c.id, c.quote) for c in changes if c.op == "set"] + [(f.kind, f.evidence.quote) for f in facts]
+    if "?" in message or clear or len(said) != 1 or len(changes) + len(facts) != 1 or said[0][0] != q.focus:
+        return False
+    rest = re.findall(r"[a-z0-9]+", _plain(message.replace(said[0][1], " ", 1)))
+    return len(rest) <= 2 and not _NOT_A_PLAIN_DECLARATION.intersection(rest)
 
 
 def corrects_current(q: Qualification, facts, field: str, value) -> bool:
@@ -617,9 +633,28 @@ def verified_conflict_notice(field: str) -> str:
         field, "Esse dado é diferente do que consta no cadastro, e por aqui não consigo alterá-lo.")
 
 
-def qualification_question(target: str, beneficiary: str | None) -> str:
-    """Use one catalog question; never interpolate untrusted profile values."""
+# The integrator renders the published class times as this exact line of the playbook, from a closed vocabulary.
+_DAY = r"(?:segunda-feira|terça-feira|quarta-feira|quinta-feira|sexta-feira|sábado|domingo)"
+_SLOT = rf"{_DAY} de (?:manhã|tarde|noite)"
+_PUBLISHED_SLOTS = re.compile(rf"^Opções publicadas de horário: ({_SLOT}(?:; {_SLOT})*)\.$", re.MULTILINE)
+
+
+def _slot_choice(playbook: str | None) -> str | None:
+    """Two or three published times as a choice. One would make a yes/no question, which no answer to a
+    bare yes can record; more than three would be a form."""
+    lines = _PUBLISHED_SLOTS.findall(playbook or "")
+    slots = [re.sub(r" de (tarde|noite)$", r" à \1", slot) for slot in lines[0].split("; ")] if len(lines) == 1 else []
+    return ", ".join(slots[:-1]) + " ou " + slots[-1] if len(slots) in (2, 3) else None
+
+
+def qualification_question(target: str, beneficiary: str | None, playbook: str | None = None) -> str:
+    """Use one catalog question; never interpolate untrusted profile values.
+
+    Closed questions of choice: the answer is a short declaration, while a bare yes/no is never evidence.
+    """
     subject = "a pessoa que vai estudar" if beneficiary == "other" else "você"
+    student = "Essa pessoa" if beneficiary == "other" else "Você"
+    slots = _slot_choice(playbook) if target == "schedule_preference" else None
     return {
         "beneficiary": "O curso é para você ou para outra pessoa?",
         "contact_name": "Como posso chamar você?",
@@ -627,8 +662,11 @@ def qualification_question(target: str, beneficiary: str | None) -> str:
         "age_eligible": f"{subject.capitalize()} atende ao requisito de idade informado?",
         "student_age": "Qual é a idade da pessoa que vai estudar?" if beneficiary == "other" else "Qual é a sua idade?",
         "payer": "Quem ficará responsável pelo pagamento?",
-        "goal": "O que essa pessoa busca com o curso?" if beneficiary == "other" else "O que você busca com o curso?",
-        "experience": "Qual é a experiência da pessoa que vai estudar na área?" if beneficiary == "other" else "Qual é sua experiência na área?",
-        "schedule_preference": f"Em que dias e horários {subject} pode estudar?",
-        "intent": "Você está só pesquisando, ainda pensando ou já quer avançar?",
+        # It presupposes no job: the experience question before it may have brought "do zero".
+        "goal": (f"O objetivo {'dessa pessoa' if beneficiary == 'other' else 'principal'} é trabalhar na área, "
+                 "crescer na profissão ou aprender por interesse próprio?"),
+        "experience": f"{student} já trabalha na área ou vai começar do zero?",
+        "schedule_preference": (f"Qual horário funciona melhor para {subject}: {slots}?" if slots
+                                else f"Em que dias e horários {subject} pode estudar?"),
+        "intent": "Você já quer avançar ou ainda está pesquisando?",
     }[target]

@@ -23,7 +23,7 @@
     "schedule_preference"
    ],
    "clear": [],
-   "action": "answer"
+   "action": "ask"
   }
  },
  {
@@ -536,7 +536,7 @@
     "schedule_preference"
    ],
    "clear": [],
-   "action": "answer"
+   "action": "ask"
   }
  },
  {
@@ -570,7 +570,7 @@
     "schedule_preference"
    ],
    "clear": [],
-   "action": "answer"
+   "action": "ask"
   }
  },
  {
@@ -604,7 +604,7 @@
     "schedule_preference"
    ],
    "clear": [],
-   "action": "answer"
+   "action": "ask"
   }
  },
  {

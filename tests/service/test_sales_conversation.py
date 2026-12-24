@@ -62,7 +62,7 @@ def test_the_only_question_of_an_ask_turn_is_the_catalog_one():
     out, seen, _ = _turn(_declares(), "discovery", [{"response_text": "Que legal! Você já trabalhou em oficina?"}])
     assert out["qualification_update"]["action"] == "ask"
     assert out["response_text"].count("?") == 1 and out["response_text"].startswith("Que legal! ")
-    assert seen == [out["response_text"]]  # the reviewer judges exactly what goes out
+    assert seen == ["Que legal!"]  # the reviewer judges all that the model wrote; the catalog question is fixed
 
 
 # --- Diverging items when the customer asked nothing -----------------------------------------------------
@@ -178,7 +178,7 @@ def test_the_reviewer_tells_courtesy_from_a_claim_and_reads_question_and_answer_
     _, reviewer = _prompts("answer", monkeypatch)
     for rule in ("é cortesia, não convite", "Julgue cada afirmação", "Leia question e answer juntas",
                  "ampliar, garantir ou trocar o sentido não tem", "Convite é propor matrícula",
-                 "o pronome ele ou ela para quem", "Reprove pressão para decidir logo"):
+                 "o pronome ele ou ela ou o parentesco", "Reprove pressão para decidir logo"):
         assert rule in reviewer
 
 
