@@ -78,7 +78,8 @@ def _each_form_confers(sentence: str, canonical_facts: CanonicalFacts) -> bool:
     primeira forma, volta para a regra geral, que bloqueia a ambiguidade.
     """
     starts = [m.start() for m in _PAYMENT_FORM_RE.finditer(sentence)]
-    if len(starts) < 2 or _NUMBER_RE.search(sentence[:starts[0]]):
+    # "Nx sem juros de R$ X" tem conferencia propria na regra geral, que nao pode ser pulada.
+    if len(starts) < 2 or _NUMBER_RE.search(sentence[:starts[0]]) or find_qualified_installment_exprs(sentence):
         return False
     for start, end in zip(starts, [*starts[1:], len(sentence)]):
         clause = sentence[start:end]
