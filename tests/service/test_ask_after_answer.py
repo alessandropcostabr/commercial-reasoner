@@ -110,6 +110,9 @@ def test_nothing_personal_is_asked_before_knowing_who_will_study():
     ("vou começar do zero", "começar do zero", True, "ask"),
     ("vou começar do zero", "começar do zero", False, "ask"),  # no draft survives: the engine still has its question
     ("do zero. me fala onde fica a escola", "do zero", False, "hold"),  # the request is not talked over
+    ("do zero, quanto custa", "do zero", False, "hold"),  # two words are enough for a request
+    ("do zero, aceita pix", "do zero", False, "hold"),
+    ("do zero, quanto custa", "do zero, quanto custa", False, "hold"),  # swallowed by the quote
 ])
 def test_the_answer_to_the_open_question_is_not_a_doubt(message, quote, review, action):
     data = known_self(message)

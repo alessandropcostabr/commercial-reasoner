@@ -142,6 +142,7 @@ def test_v1_the_declaration_rule_reads_the_structure_not_a_phrase(message, quote
     ("Quero avançar, mas me explica a matrícula.", "Quero avançar, mas me explica a matrícula."),  # broad quote
     ("Quero avançar. Me passa o preço.", "Quero avançar."),  # direct request without a question mark
     ("Quero avançar. Me explica a matrícula", "Quero avançar. Me explica a matrícula"),
+    ("Quero avançar, quanto custa", "Quero avançar"),  # a request of only two words
     ("Se for barato, quero avançar.", "quero avançar"),  # condition
     ("Não quero avançar ainda.", "quero avançar"),  # negation
     ("Quero avançar ainda hoje.", "Quero avançar"),  # contrast/time

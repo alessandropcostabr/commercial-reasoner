@@ -480,14 +480,33 @@ _NOT_A_PLAIN_DECLARATION = frozenset({
 })
 
 
+# What may surround a declaration without asking anything. A closed list, because two words are enough for a
+# request ("quanto custa", "aceita pix"): an unknown word keeps the label of the extractor.
+_ASKS_NOTHING = _BRIEF_CONFIRMATION | frozenset({
+    "oi", "ola", "gostei", "adorei", "amei", "legal", "que", "maravilha", "eu", "ela", "ele", "a", "o", "as", "os",
+    "um", "uma", "para", "pra", "por", "de", "do", "da", "em", "no", "na", "minha", "meu", "vou", "vai", "quer",
+    "quero", "seria",
+})
+
+
+_INTERROGATIVES = frozenset({"quanto", "quantos", "quantas", "qual", "quais", "quando", "onde", "como", "quem"})
+
+
+def _asks_nothing(message: str, quote: str) -> bool:
+    if _INTERROGATIVES.intersection(re.findall(r"[a-z0-9]+", _plain(quote))):
+        return False  # a broad quote can swallow the request
+    rest = re.findall(r"[a-z0-9]+", _plain(message.replace(quote, " ", 1)))
+    return len(rest) <= 2 and _ASKS_NOTHING.issuperset(rest)
+
+
 def declares_only_advance(message: str, changes, facts, clear) -> bool:
     """The message only declares that the person wants to move on: nothing else was extracted or asked.
 
     A narrow structural reading used to settle the `factual` label of the extractor (it oscillates between
     `factual` and `discovery` for the same words): no question mark, the one approved item is
     `intent=advance` with a literal short quote, and what is left of the message besides that quote is at
-    most two words, none of them a negation, condition or contrast. A direct request has more words than
-    that; anything not clearly in this shape keeps the label as it came.
+    most two words that ask nothing. No negation, condition or contrast anywhere; anything not clearly in
+    this shape keeps the label as it came.
     """
     if "?" in message or facts or clear or len(changes) != 1:
         return False
@@ -495,8 +514,7 @@ def declares_only_advance(message: str, changes, facts, clear) -> bool:
     if (change.id, change.op, change.value) != ("intent", "set", "advance") or change.quote not in message:
         return False
     words = lambda text: re.findall(r"[a-z0-9]+", _plain(text))  # noqa: E731
-    rest = message.replace(change.quote, " ", 1)
-    return (len(words(change.quote)) <= 4 and len(words(rest)) <= 2
+    return (len(words(change.quote)) <= 4 and _asks_nothing(message, change.quote)
             and not _NOT_A_PLAIN_DECLARATION.intersection(words(message)))
 
 
@@ -504,13 +522,12 @@ def answers_only_the_focus(q: Qualification, message: str, changes, facts, clear
     """The message is just the answer to the open question, so nothing in it is a doubt or a request.
 
     Same narrow structural reading as `declares_only_advance`: one approved item, the one in focus, whose
-    literal quote leaves at most two words of the message out, and no question mark.
+    literal quote leaves at most two words out, none of them a request, and no question mark.
     """
     said = [(c.id, c.quote) for c in changes if c.op == "set"] + [(f.kind, f.evidence.quote) for f in facts]
     if "?" in message or clear or len(said) != 1 or len(changes) + len(facts) != 1 or said[0][0] != q.focus:
         return False
-    rest = re.findall(r"[a-z0-9]+", _plain(message.replace(said[0][1], " ", 1)))
-    return len(rest) <= 2 and not _NOT_A_PLAIN_DECLARATION.intersection(rest)
+    return _asks_nothing(message, said[0][1])
 
 
 def corrects_current(q: Qualification, facts, field: str, value) -> bool:
