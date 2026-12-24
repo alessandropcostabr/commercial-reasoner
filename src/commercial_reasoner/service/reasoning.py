@@ -993,7 +993,7 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
         elif final_plan.action == "offer":
             draft = " ".join(filter(None, (draft, _HANDOFF_INVITE)))
         if check_response(draft, canonical).decision == "block":
-            return finish(_HANDOFF_TEXT, decide(q, p, outcome="escalate"), Outcome.ESCALATE)
+            return finish(_HANDOFF_TEXT, decide(q, p, outcome="escalate"), Outcome.ESCALATE, fallback="financial_gate")
         if topic:
             # No promise of contact: an unresolved question is not a handoff receipt.
             echoed = _notice_topic(topic, req)

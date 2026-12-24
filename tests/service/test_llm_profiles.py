@@ -3,6 +3,7 @@
 Transporte falso (AsyncClient.post substituido): nenhuma chamada a provedor real.
 """
 import asyncio
+import json
 import logging
 import uuid
 
@@ -203,6 +204,21 @@ def test_provedor_fora_do_ar_deixa_a_causa_no_log(monkeypatch, caplog, cause):
     line, = [r.getMessage() for r in caplog.records if "llm_provider_unavailable" in r.getMessage()]
     assert req.correlation_token in line and f"last={cause}" in line and "calls=4" in line
     assert "segredo" not in caplog.text
+
+
+@pytest.mark.parametrize("modality,explained", [("card_total", True), ("installment_plan_total", True), ("upfront", False)])
+def test_revisor_recebe_o_nome_das_formas_parceladas(monkeypatch, modality, explained):
+    sent = []
+
+    async def provider(_req, messages, **_kw):
+        sent.append(messages[0]["content"])
+        return json.dumps({"supported": True, "asks_goal": False})
+
+    monkeypatch.setattr(_L, "_provider_request", provider)
+    req = _req().model_copy(update={"grounded_facts": _req().grounded_facts.model_validate(
+        {"prices": [{"modality": modality, "value": 1000}]})})
+    _L.llm_verify(req, "Sim.")
+    assert ("no boleto parcelado" in sent[0]) is explained
 
 
 def test_prazo_esgotado_durante_a_chamada_nao_culpa_a_falha_anterior(monkeypatch, caplog):

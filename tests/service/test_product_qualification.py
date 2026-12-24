@@ -2398,3 +2398,11 @@ def test_v1_a_described_price_is_never_put_in_the_fixed_text_because_the_descrip
     out = call(_invite_data("Sim", prices=restricted), kind="inconclusive",
                draft="O valor à vista é R$ 1.500,00, somente para ex-alunos.")
     assert out["qualification_update"]["action"] == "answer" and "ex-alunos" in out["response_text"]
+
+
+def test_v1_gate_block_is_named_in_the_log(caplog):
+    with caplog.at_level("INFO", logger="uvicorn.error.commercial_reasoner"):
+        out = call(known_self("Posso pagar no boleto?", []), draft="No boleto fica R$ 987,00.")
+    assert out["qualification_update"]["action"] == "handoff"
+    assert any("plan=handoff fallback=financial_gate" in r.getMessage() for r in caplog.records)
+    assert "987" not in caplog.text

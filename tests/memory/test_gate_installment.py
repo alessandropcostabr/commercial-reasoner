@@ -4,6 +4,8 @@ Sem novos campos: o plano e conferido contra as modalidades irmas do canonical
 (`<familia>_installment` / `_total` / `installment_plan_downpayment`). A contagem
 sai derivada: (total - entrada) / valor da parcela.
 """
+import pytest
+
 from commercial_reasoner.memory.gate import check_response
 from commercial_reasoner.memory.numeric_guard import find_installment_exprs
 from commercial_reasoner.memory.types import CanonicalFacts, PricePoint
@@ -204,3 +206,50 @@ def test_parcelas_com_qualificador_conferem_a_conta_sem_afrouxar_o_resto():
     assert check_response("No pix, 12x sem juros de R$ 100.", CANON_CARD).decision == "block"
     # Aqui o valor e o total, nao a parcela.
     assert check_response("Em ate 12x sem juros no valor de R$ 1.200.", CANON_CARD).decision == "allow"
+
+
+# --- Respostas certas que o gate transferia para a equipe (conversa real, "posso pagar no boleto?") ---
+OFFER = CanonicalFacts(prices=(
+    PricePoint("upfront", 1200.0), PricePoint("card_installment", 120.0), PricePoint("card_total", 1200.0),
+    PricePoint("installment_plan_downpayment", 340.0), PricePoint("installment_plan_installment", 220.0),
+    PricePoint("installment_plan_total", 1440.0),
+), other_numbers=())
+
+
+@pytest.mark.parametrize("text", [
+    "Sim. No boleto parcelado, fica R$ 340,00 de entrada mais 5 parcelas de R$ 220,00, total de R$ 1.440,00.",
+    "No boleto parcelado, a entrada é de R$ 340,00 mais 5 parcelas de R$ 220,00, totalizando R$ 1.440,00.",
+    "À vista por R$ 1.200,00, no cartão em 10x de R$ 120,00 ou por boleto parcelado, com entrada de R$ 340,00 "
+    "mais 5 parcelas de R$ 220,00.",
+    "À vista, R$ 1.200,00; no cartão, 10x de R$ 120,00 (total de R$ 1.200,00); ou no boleto, entrada de "
+    "R$ 340,00 mais 5 parcelas de R$ 220,00, total de R$ 1.440,00.",
+])
+def test_formas_de_pagamento_certas_passam(text):
+    assert check_response(text, OFFER).decision == "allow"
+
+
+@pytest.mark.parametrize("text", [
+    # entrada errada nas formas novas
+    "No boleto parcelado, fica R$ 220,00 de entrada mais 5 parcelas de R$ 220,00.",
+    "No boleto parcelado, a entrada é de R$ 220,00 mais 5 parcelas de R$ 220,00.",
+    "No cartão, fica R$ 340,00 de entrada mais 10x de R$ 120,00.",
+    "No boleto parcelado, 5 parcelas de R$ 220,00, totalizando R$ 1.200,00.",
+    # um valor, contagem ou total errado em qualquer das formas derruba a frase inteira
+    "À vista, R$ 1.440,00; no cartão, 10x de R$ 120,00; no boleto, entrada de R$ 340,00 mais 5 parcelas de R$ 220,00.",
+    "À vista, R$ 1.200,00; no cartão, 12x de R$ 120,00; no boleto, entrada de R$ 340,00 mais 5 parcelas de R$ 220,00.",
+    "À vista, R$ 1.200,00; no cartão, 5 parcelas de R$ 220,00; no boleto, 10x de R$ 120,00.",
+    "À vista, R$ 1.200,00; no cartão, 10x de R$ 120,00, total de R$ 1.440,00; no boleto, 5 parcelas de R$ 220,00.",
+    "À vista, R$ 1.200,00; no cartão, 10x de R$ 120,00 com 10% de desconto; no boleto, 5 parcelas de R$ 220,00.",
+    # o total do boleto não vira certo por coincidir com o preço à vista citado junto
+    "À vista, R$ 1.200,00, ou no boleto, entrada de R$ 340,00 mais 5 parcelas de R$ 220,00, total de R$ 1.200,00.",
+    # parcelamento com qualificador no trecho à vista (achado do Codex)
+    "No Pix, 12x sem juros de R$ 1.200,00; no cartão, 10x de R$ 120,00.",
+    # valor antes de uma forma seguinte: é o total do boleto, não o do cartão (achado do Codex)
+    "No cartão, 10x de R$ 120,00, total de R$ 1.200,00 no boleto, com entrada de R$ 340,00 mais 5x de R$ 220,00.",
+    "No cartão, 10x de R$ 120,00 (total de R$ 1.200,00) no boleto, com entrada de R$ 340,00 mais 5x de R$ 220,00.",
+    # o valor vem antes da forma: não dá para saber a quem pertence
+    "R$ 1.440,00 à vista, 10x de R$ 120,00 no cartão ou entrada de R$ 340,00 mais 5 parcelas de R$ 220,00 no boleto.",
+    "À vista R$ 1.200,00, 10x de R$ 120,00 no boleto, 5 parcelas de R$ 220,00 no cartão.",
+])
+def test_formas_de_pagamento_erradas_ou_ambiguas_bloqueiam(text):
+    assert check_response(text, OFFER).decision == "block"

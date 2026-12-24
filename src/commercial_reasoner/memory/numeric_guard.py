@@ -140,11 +140,13 @@ _QUALIFIED_PLAN_RE = re.compile(
     rf"(?<!\d)(\d+)\s*(?:x|vezes?|parcelas?)(?:\s+(?:sem|juros|iguais|fixas|mensais|e)){{1,6}}\s+de\s+{_MONEY}",
     re.IGNORECASE,
 )
-_ENTRADA_RE = re.compile(rf"entrada\s*(?:de\s+)?{_MONEY}", re.IGNORECASE)
+# "entrada de R$ X", "a entrada é de R$ X" e "R$ X de entrada".
+_ENTRADA_RE = re.compile(
+    rf"entrada\s*(?:(?:é|fica|será)\s+)?(?:(?:de|em)\s+)?{_MONEY}|{_MONEY}\s+de\s+entrada", re.IGNORECASE)
 # Total AFIRMADO de um plano: "total de R$ 1.200". Consumido por CONTEXTO (a
 # palavra "total") + valor batendo o total canonico - nunca por valor solto,
 # senao "a vista fica R$ 1.200" (outra modalidade) seria liberado (achado Codex).
-_TOTAL_RE = re.compile(rf"total\s*(?:de\s+)?{_MONEY}", re.IGNORECASE)
+_TOTAL_RE = re.compile(rf"total(?:izando)?\s*(?:de\s+)?{_MONEY}", re.IGNORECASE)
 
 
 def _family_of(modality: str) -> Optional[str]:
@@ -211,7 +213,7 @@ def find_installment_exprs(sentence: str) -> list[InstallmentExpr]:
             nearest = max(preceding, key=lambda i: plans[i].span()[1])
         else:
             nearest = min(range(len(plans)), key=lambda i: _span_distance(plans[i].span(), espan))
-        assigned[nearest] = (parse_number(em.group(1)), espan)
+        assigned[nearest] = (parse_number(em.group(1) or em.group(2)), espan)
     exprs = []
     for i, m in enumerate(plans):
         down_pair = assigned.get(i)
@@ -242,7 +244,7 @@ def find_total_exprs(sentence: str) -> list[tuple[float, tuple[int, int]]]:
 
 def find_entrada_exprs(sentence: str) -> list[tuple[float, tuple[int, int]]]:
     """Entradas AFIRMADAS ("entrada de R$ E") na frase, com valor e span."""
-    return [(parse_number(m.group(1)), m.span()) for m in _ENTRADA_RE.finditer(sentence)]
+    return [(parse_number(m.group(1) or m.group(2)), m.span()) for m in _ENTRADA_RE.finditer(sentence)]
 
 
 def families_mentioned(sentence: str) -> set[str]:

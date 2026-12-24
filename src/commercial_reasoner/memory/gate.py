@@ -19,6 +19,7 @@ nao exigida (comportamento Item 1).
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Literal, Optional
 
@@ -66,12 +67,53 @@ def _in_spans(pos: int, spans: set[tuple[int, int]]) -> bool:
     return any(start <= pos < end for start, end in spans)
 
 
+_PAYMENT_FORM_RE = re.compile(r"[àa] vista|\bpix\b|cart[ãa]o|boleto", re.IGNORECASE)
+_FORM_SEPARATOR_RE = re.compile(r"[,;]|\b(?:ou|e)\b", re.IGNORECASE)
+
+
+def _each_form_confers(sentence: str, canonical_facts: CanonicalFacts) -> bool:
+    """Prova uma frase que lista varias formas ("a vista X, no cartao Nx de Y, no boleto ...").
+
+    So vale com a forma dita ANTES do valor: cada trecho, da forma ate a proxima, traz um unico
+    preco ou plano, e todo valor dele confere com aquela forma. Qualquer sobra, ou valor antes da
+    primeira forma, volta para a regra geral, que bloqueia a ambiguidade.
+    """
+    starts = [m.start() for m in _PAYMENT_FORM_RE.finditer(sentence)]
+    # "Nx sem juros de R$ X" tem conferencia propria na regra geral, que nao pode ser pulada.
+    if len(starts) < 2 or _NUMBER_RE.search(sentence[:starts[0]]) or find_qualified_installment_exprs(sentence):
+        return False
+    for start, end in zip(starts, [*starts[1:], len(sentence)]):
+        clause = sentence[start:end]
+        numbers = list(_NUMBER_RE.finditer(clause))
+        # "..., total de R$ X no boleto, ...": o valor e da forma seguinte, nao desta.
+        if end < len(sentence) and numbers and not _FORM_SEPARATOR_RE.search(clause, numbers[-1].end()):
+            return False
+        plans = find_installment_exprs(clause)
+        if not plans:
+            if len(numbers) != 1 or not numbers[0].group(1) or find_modality_hint(clause) != "upfront" or (
+                    find_structured_match(parse_number(numbers[0].group(1)), "upfront", canonical_facts) is None):
+                return False
+            continue
+        entradas, totals = find_entrada_exprs(clause), find_total_exprs(clause)
+        verdict = check_installment_plan(plans[0], clause, canonical_facts)
+        if (len(plans) > 1 or len(entradas) > 1 or len(totals) > 1 or not families_mentioned(clause)
+                or not verdict.confers or verdict.family_total is None
+                or any(not _money_eq(value, verdict.family_total) for value, _ in totals)):
+            return False
+        spans = {plans[0].span, *(span for _, span in entradas + totals)}
+        if not all(_in_spans(m.start(), spans) for m in numbers):
+            return False
+    return True
+
+
 def check_response(
     response_text: str, canonical_facts: Optional[CanonicalFacts]
 ) -> GateVerdict:
     findings: list[GateFinding] = []
 
     for sentence in split_sentences(response_text or ""):
+        if canonical_facts is not None and _each_form_confers(sentence, canonical_facts):
+            continue
         modality = find_modality_hint(sentence)
         is_installment = modality in _INSTALLMENT_HINT_MODALITIES
 
@@ -130,8 +172,10 @@ def check_response(
             # pode ser da unica familia presente.
             if confirmed_totals:
                 for tval, tspan in totals:
-                    if any(_money_eq(tval, ct) for ct in confirmed_totals):
-                        consumed_spans.add(tspan)
+                    consumed_spans.add(tspan)
+                    if not any(_money_eq(tval, ct) for ct in confirmed_totals):
+                        # Total de outra forma citada na frase nao serve para este plano.
+                        findings.append(GateFinding(sentence, tval, "amount", "no_structured_match"))
 
         # Com qualificador so se ACRESCENTA a conferencia da contagem: o valor nao e
         # consumido e segue no loop generico, com a checagem de modalidade.
