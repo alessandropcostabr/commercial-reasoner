@@ -644,7 +644,10 @@ def _slot_choice(playbook: str | None) -> str | None:
     bare yes can record; more than three would be a form."""
     lines = _PUBLISHED_SLOTS.findall(playbook or "")
     slots = [re.sub(r" de (tarde|noite)$", r" à \1", slot) for slot in lines[0].split("; ")] if len(lines) == 1 else []
-    return ", ".join(slots[:-1]) + " ou " + slots[-1] if len(slots) in (2, 3) else None
+    if len(slots) not in (2, 3):
+        return None
+    *others, last = slots
+    return f"{', '.join(others)} ou {last}"
 
 
 def qualification_question(target: str, beneficiary: str | None, playbook: str | None = None) -> str:
