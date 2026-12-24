@@ -6,7 +6,7 @@
   - Em v1, o gerador recebe as técnicas de `hermes-alma/` (ouvir, responder, dar valor com um fato que tem fonte) e uma instrução por `action`. Antes só recebia restrições. Urgência, escassez, promessa de resultado e pressão são proibidas.
   - Uma pergunta no rascunho v1 sai sozinha. Antes derrubava a resposta inteira.
   - A conferência de assunto dos itens citados dá um veredito por item. A lista só dos "fora do assunto" condenava item certo ("Quanto tempo leva para concluir o curso?" para "quanto tempo dura?"). Item citado sem veredito reprova.
-  - O revisor separa cortesia de afirmação sobre a oferta, aceita paráfrase fiel e lê pergunta e resposta do item juntas. Item de outro curso, garantia, ampliação e dado inventado sobre a pessoa continuam reprovando.
+  - O revisor separa cortesia de afirmação sobre a oferta, aceita paráfrase fiel e o pronome de quem vai estudar, e lê pergunta e resposta do item juntas. Item de outro curso, garantia, ampliação e dado inventado sobre a pessoa continuam reprovando. Pressa para decidir reprova mesmo com prazo verdadeiro.
   - Itens que divergem numa fala sem pergunta não geram mais pendência: a fala é refeita e o passo planejado segue.
   - Exceção não é divergência: "não é emitido com pendência financeira" não contradiz "recebe certificado ao concluir".
   - As perguntas fixas de objetivo e de intenção ficam em linguagem de conversa, com as mesmas opções.

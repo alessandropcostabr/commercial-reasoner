@@ -177,7 +177,8 @@ def test_every_v1_action_has_its_own_conduct_and_no_pressure(action, monkeypatch
 def test_the_reviewer_tells_courtesy_from_a_claim_and_reads_question_and_answer_together(monkeypatch):
     _, reviewer = _prompts("answer", monkeypatch)
     for rule in ("é cortesia, não convite", "Julgue cada afirmação", "Leia question e answer juntas",
-                 "ampliar, garantir ou trocar o sentido não tem", "Convite é propor matrícula"):
+                 "ampliar, garantir ou trocar o sentido não tem", "Convite é propor matrícula",
+                 "o pronome ele ou ela para quem", "Reprove pressão para decidir logo"):
         assert rule in reviewer
 
 

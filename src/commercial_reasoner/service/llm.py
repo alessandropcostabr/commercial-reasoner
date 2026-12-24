@@ -507,7 +507,8 @@ _SALES_CONDUCT = (
     "\nCOMO CONVERSAR: escreva como um ótimo consultor de vendas no WhatsApp, caloroso, seguro e direto, "
     "em 1 a 3 frases curtas. Nada de formulário, de texto de folheto nem de repetir a fala do cliente.\n"
     "1. Ouça: comece reagindo ao que a última mensagem revela (desejo, receio, pressa, cansaço, dúvida), com "
-    "naturalidade e sem supor o que a pessoa não disse. Pergunta objetiva dispensa preâmbulo.\n"
+    "naturalidade e sem supor o que a pessoa não disse. Pergunta objetiva dispensa preâmbulo. Para quem vai "
+    "estudar, use ele ou ela só se o cliente já indicou (\"minha filha\"); senão, escreva sem marcar gênero.\n"
     "2. Responda: a resposta vem logo e com a informação que decide, dita com simplicidade e sem ampliar a "
     "fonte. De uma lista longa, escolha o que mais importa para esta pessoa.\n"
     "3. Dê valor: quando couber, ligue um único fato com fonte ao objetivo da ficha ou ao que a pessoa acabou "
@@ -1390,12 +1391,15 @@ def llm_verify(req: ReasonRequest, draft: str) -> ReplyReview | None:
             "last_delivered é convite informativo inequívoco. Não use histórico como fonte. "
             "Não reprove por si só: saudação, acolhida (\"que bom que você chamou\", \"que bom que se "
             "interessou\"), empatia e agradecimento; retomar com outras "
-            "palavras o que a pessoa disse em customer_message ou está na ficha; dizer que ela pode "
+            "palavras o que a pessoa disse em customer_message ou está na ficha; o pronome ele ou ela para quem "
+            "vai estudar, que vem da conversa e não é dado a comprovar; dizer que ela pode "
             "pensar com calma ou chamar por aqui se tiver dúvida, que é cortesia, não convite. Convite é "
             "propor matrícula, inscrição, visita, contato da equipe ou outro passo da compra. A frase "
             "final que faz a pergunta do target, em ask, ou que oferece passar o atendimento para a "
             "secretaria, em offer, é texto fixo do código: não a julgue. Julgue cada afirmação sobre "
-            "curso, escola, vagas, prazo, carreira ou sobre a pessoa mesmo dentro de uma frase cordial."
+            "curso, escola, vagas, prazo, carreira ou sobre a pessoa mesmo dentro de uma frase cordial. "
+            "Reprove pressão para decidir logo (\"vale correr\", \"não demore\"), mesmo com prazo verdadeiro; "
+            "informar o prazo que tem fonte, sem apressar, não é pressão."
         )
     messages = [
         {"role": "system", "content": instruction},
