@@ -33,7 +33,7 @@ _ANSWERS = {
     "extract": '{"facts":[],"changes":[],"clear":[],"kind":"factual","age_rule":true}',
     "directed": '{"changes":[],"facts":[]}', "proof": '{"rejected":[],"kind_ok":true}',
     "verify": '{"supported":true,"asks_goal":false}', "conflict": '{"conflict":false,"item_ids":[]}',
-    "off_topic": '{"off_topic_ids": []}', "legacy_extract": '{"facts": []}',
+    "off_topic": '{"items": [{"id": "9001", "on_topic": true}]}', "legacy_extract": '{"facts": []}',
     "generate": ('{"response_text":"O curso dura 16 semanas.","technique":"SPIN","commitment_category":null,'
                  '"outcome":"continue","pending_topic":null,"cited_item_ids":["9001"],"knowledge_conflict":null}'),
 }

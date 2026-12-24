@@ -627,8 +627,8 @@ def qualification_question(target: str, beneficiary: str | None) -> str:
         "age_eligible": f"{subject.capitalize()} atende ao requisito de idade informado?",
         "student_age": "Qual é a idade da pessoa que vai estudar?" if beneficiary == "other" else "Qual é a sua idade?",
         "payer": "Quem ficará responsável pelo pagamento?",
-        "goal": "Qual é o objetivo da pessoa que vai estudar com o curso?" if beneficiary == "other" else "Qual é seu objetivo com o curso?",
+        "goal": "O que essa pessoa busca com o curso?" if beneficiary == "other" else "O que você busca com o curso?",
         "experience": "Qual é a experiência da pessoa que vai estudar na área?" if beneficiary == "other" else "Qual é sua experiência na área?",
         "schedule_preference": f"Em que dias e horários {subject} pode estudar?",
-        "intent": "Você está pesquisando, considerando as opções ou quer avançar agora?",
+        "intent": "Você está só pesquisando, ainda pensando ou já quer avançar?",
     }[target]

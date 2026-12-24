@@ -494,7 +494,7 @@ def test_a_yes_to_the_invitation_with_a_proven_impediment_does_not_hand_off(mess
 
 # --- Decision 7 (I13): a bare confirmation is never evidence for a record field ---------------------------
 
-INTENT_QUESTION = "Você está pesquisando, considerando as opções ou quer avançar agora?"  # catalog question
+INTENT_QUESTION = "Você está só pesquisando, ainda pensando ou já quer avançar?"  # catalog question
 
 
 def _intent_asked(message):

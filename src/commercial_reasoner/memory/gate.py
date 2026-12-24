@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from typing import Literal, Optional
 
 from .numeric_guard import (
+    _NUMBER,
     _NUMBER_RE,
     _money_eq,
     check_installment_plan,
@@ -68,6 +69,10 @@ def _in_spans(pos: int, spans: set[tuple[int, int]]) -> bool:
 
 
 _PAYMENT_FORM_RE = re.compile(r"[àa] vista|\bpix\b|cart[ãa]o|boleto", re.IGNORECASE)
+# "500 reais" e dinheiro tanto quanto "R$ 500": le do mesmo jeito, sem duplicar o "R$" ja escrito.
+_REAIS_RE = re.compile(rf"(?:R\$[\s*_:]*)?({_NUMBER})[\s*_]*reais\b", re.IGNORECASE)
+# "100% presencial" descreve o formato, como em `commitment.py`; quem confere a verdade e o revisor.
+_FORMAT_RE = re.compile(r"(?<![\d.,])100[\s*_]*%[\s*_]*(?=(?:presencia(?:l|is)|pr[áa]tic[oa]s?|on-?line)\b)", re.IGNORECASE)
 _FORM_SEPARATOR_RE = re.compile(r"[,;]|\b(?:ou|e)\b", re.IGNORECASE)
 
 
@@ -111,7 +116,9 @@ def check_response(
 ) -> GateVerdict:
     findings: list[GateFinding] = []
 
-    for sentence in split_sentences(response_text or ""):
+    for sentence in split_sentences(_REAIS_RE.sub(r"R$ \1", response_text or "")):
+        if "descont" not in sentence.lower():
+            sentence = _FORMAT_RE.sub("", sentence)
         if canonical_facts is not None and _each_form_confers(sentence, canonical_facts):
             continue
         modality = find_modality_hint(sentence)

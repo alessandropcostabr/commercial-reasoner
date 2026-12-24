@@ -2,6 +2,18 @@
 
 ## Em revisão
 
+- Condução da conversa de venda, sem mudança de contrato:
+  - Em v1, o gerador recebe as técnicas de `hermes-alma/` (ouvir, responder, dar valor com um fato que tem fonte) e uma instrução por `action`. Antes só recebia restrições. Urgência, escassez, promessa de resultado e pressão são proibidas.
+  - Uma pergunta no rascunho v1 sai sozinha. Antes derrubava a resposta inteira.
+  - A conferência de assunto dos itens citados dá um veredito por item. A lista só dos "fora do assunto" condenava item certo ("Quanto tempo leva para concluir o curso?" para "quanto tempo dura?"). Item citado sem veredito reprova.
+  - O revisor separa cortesia de afirmação sobre a oferta, aceita paráfrase fiel e lê pergunta e resposta do item juntas. Item de outro curso, garantia, ampliação e dado inventado sobre a pessoa continuam reprovando.
+  - Itens que divergem numa fala sem pergunta não geram mais pendência: a fala é refeita e o passo planejado segue.
+  - Exceção não é divergência: "não é emitido com pendência financeira" não contradiz "recebe certificado ao concluir".
+  - As perguntas fixas de objetivo e de intenção ficam em linguagem de conversa, com as mesmas opções.
+  - "Vou pensar" e "vou falar com alguém antes" são `intent=considering`, não `advance`.
+  - "Quero um atendente", "me passa para uma pessoa" e formas parecidas valem como pedido de humano.
+  - O aviso de ponto sem fonte não ecoa mais trecho que não completa a frase ("sobre tem certificado").
+- Gate financeiro: "500 reais" é conferido como "R$ 500" (antes dependia só do revisor), e "100% presencial" deixa de ser lido como dinheiro (antes passava o atendimento à equipe).
 - Formas de pagamento, sem mudança de contrato. Perguntas como "posso pagar no boleto?" transferiam o atendimento com a resposta certa já escrita:
   - O gate reconhece "R$ X de entrada", "a entrada é de R$ X" e "totalizando R$ X", e aceita uma frase com várias formas quando cada valor vem depois da sua forma e confere com ela. Qualquer sobra ou valor antes da forma continua bloqueando.
   - O gate passa a bloquear o total errado de um plano que coincide com o preço de outra forma citada na mesma frase. Antes passava.

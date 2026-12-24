@@ -135,7 +135,6 @@ def test_retry_goal_preserva_evidencia_e_desativa_sondagem(monkeypatch, caplog):
     ("Ajude a pessoa a conhecer o curso.", "O curso é presencial."),
     (OTHER_OFFER, "O curso é presencial."),
     (OFFER, "O curso é presencial e o parcelamento é em 12x no cartão."),
-    (OFFER, "A entrada é de 100 reais."),
     (OFFER, "O desconto é de quinze por cento."),
     (OFFER, "Restam 20 vagas."),
     (OFFER, "O curso é presencial e a promoção termina em 1 de março."),
@@ -159,7 +158,7 @@ def test_playbook_nao_vazio_depende_do_veredito_e_nao_expoe_rascunho(monkeypatch
     assert draft not in caplog.text
 
 
-@pytest.mark.parametrize("draft", ["O curso é 100% presencial.", "À vista por R$ 200."])
+@pytest.mark.parametrize("draft", ["O curso é 75% presencial.", "À vista por R$ 200.", "A entrada é de 100 reais."])
 def test_gate_financeiro_bloqueia_antes_do_avaliador_com_playbook(monkeypatch, caplog, draft):
     calls = _mock_provider(monkeypatch, _generation(draft))
     with caplog.at_level(logging.INFO):

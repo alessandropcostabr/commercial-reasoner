@@ -140,10 +140,15 @@ _FIRST_PERSON = re.compile(
     r"\b(?:eu|me|mim|comigo|meus?|minhas?|vou|quero|posso|consigo|preciso|tenho|sou|estou|aprendo|recebo|faco)\b")
 
 
+# "sobre tem certificado", "sobre e o estágio": o trecho literal não completa a frase do aviso.
+_NOT_A_TOPIC = re.compile(r"(?:tem|e|da|pode|serve|vale|precisa|existe|ha|vai|mas|ela|ele)\b")
+
+
 def _notice_topic(topic: str, req: ReasonRequest) -> str | None:
     """O tópico ecoado, se couber na voz do atendente ("sobre o que eu vou aprender" não cabe)."""
     echoed = _echoed_topic(topic, req)
-    return None if echoed and _FIRST_PERSON.search(_plain(echoed)) else echoed
+    fits = echoed and not _FIRST_PERSON.search(_plain(echoed)) and not _NOT_A_TOPIC.match(_plain(echoed))
+    return echoed if fits else None
 
 
 # Atributos de conteúdo do curso: sem fonte, são falta de fonte, não pedido a encaminhar.
@@ -155,6 +160,11 @@ _FORWARD_PROMISE = re.compile(
     r"\b(?:vou|vamos|irei|iremos|posso|vou te) (?:\w+ )?(?:encaminh|repass|transfer|passar (?:sua|a|essa) (?:duvida|pergunta))"
     r"|\bencaminhe[im]\b|\bencaminhamos\b|\bfoi encaminhad"
 )
+
+
+def _without_questions(text: str) -> str:
+    """V1: a pergunta é só a do catálogo. A do rascunho sai sozinha, sem derrubar o resto da fala."""
+    return " ".join(s for s in re.split(r"(?<=[.!?…])\s+|\n+", text.strip()) if s and "?" not in s)
 
 
 def _without_forward_promise(text: str, pattern: re.Pattern = _FORWARD_PROMISE) -> str:
@@ -681,6 +691,7 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
     changes, changed, clear, conflicts = [], [], [], []
     enrollment = requests_enrollment(req.message)
     started, label = perf_counter(), "none"
+    asks_nothing = False
 
     def finish(text, plan, outcome=Outcome.CONTINUE, gen=None, topic=None, fallback="-"):
         gen = gen or {}
@@ -690,6 +701,9 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
         update = plan.model_dump(exclude_unset=True)
         update["changes"] = [change.model_dump(exclude_unset=True) for change in changes]
         state = _state_fields(req, changed, clear, outcome, gen, topic)
+        if asks_nothing and topic is None:
+            # Diverging items without an asked point: the citations report them, nothing is left pending.
+            state["pending"] = None
         try:
             extension = QualificationUpdate.model_validate(update)
         except ValidationError:
@@ -919,8 +933,9 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
     spoiled = real_spoil = False
     # The customer only declared something: asked nothing, so nothing is left unanswered if a step is
     # carried by the engine's own sentence.
-    quiet = (proposal is not None and (proposal.kind == "discovery" or act is not None) and "?" not in req.message
-             and verify is not None)
+    asks_nothing = (proposal is not None and (proposal.kind == "discovery" or act is not None)
+                    and "?" not in req.message)
+    quiet = asks_nothing and verify is not None
     # A hold that blocks nothing (no refusal, conflict or impediment): there is just nothing to ask or offer.
     natural_hold = plan.action == "hold" and not blocked and p.fit != "fail"
     for attempt in range(2):
@@ -935,9 +950,8 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
             outcome = Outcome.CONTINUE
             gen = GeneratedTurn({k: v for k, v in gen.items() if k != "failed"} | {
                 "outcome": outcome, "response_text": ""})
-        topic = gen.get("pending_topic")
-        if (topic and outcome != Outcome.ESCALATE and proposal is not None
-                and (proposal.kind == "discovery" or act is not None) and "?" not in req.message):
+        topic = notice_topic = gen.get("pending_topic")
+        if topic and outcome != Outcome.ESCALATE and asks_nothing:
             # A general opening without a pointed question has nothing unsourced to record: a topic the
             # customer did not ask (or the greeting itself) must not turn the planned step into a hold.
             topic = None
@@ -946,9 +960,17 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
         req._cited_items, conflict = _knowledge_refs(req, gen)
         if conflict:
             draft = ""
-            topic = topic or req.message
             gen = GeneratedTurn({**gen, "cited_item_ids": []})
             req._cited_items = []
+            if asks_nothing and outcome != Outcome.ESCALATE:
+                # No point was asked, so there is no answer to withhold: the text goes, the step stays.
+                req._retry_reason, conflict = "unsupported", []
+                if not attempt:
+                    continue
+            else:
+                # A statement is not a topic: "sobre ela ama animais" would be the whole message echoed.
+                notice_topic = topic or ("?" in req.message and req.message) or ""
+                topic = topic or req.message
         if outcome == Outcome.ESCALATE:
             if last_bot is not None and bare_reply(last_bot) == bare_reply(_HANDOFF_TEXT):
                 # #61: the handoff was requested in the last turn. The generator's escalate (with or without a
@@ -982,10 +1004,7 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
             return finish(_QUALIFIED_HOLD, final_plan, fallback="duration_review")
         # The model supplies declarative text only. The catalog supplies the single
         # allowed solicitation. The reviewer sees the exact resulting text.
-        if "?" in draft:
-            req._retry_reason = "unsupported"
-            continue
-        draft = _without_forward_promise(draft, _V1_PROMISE)
+        draft = _without_forward_promise(_without_questions(draft), _V1_PROMISE)
         drafted = bool(draft)
         if final_plan.action == "ask":
             draft = " ".join(filter(None, (draft, qualification_question(
@@ -996,7 +1015,7 @@ def _reason_qualified(req, generate, verify, extract) -> ResponseEnvelope:
             return finish(_HANDOFF_TEXT, decide(q, p, outcome="escalate"), Outcome.ESCALATE, fallback="financial_gate")
         if topic:
             # No promise of contact: an unresolved question is not a handoff receipt.
-            echoed = _notice_topic(topic, req)
+            echoed = _notice_topic(notice_topic or "", req)
             notice = f"Não tenho informação confirmada sobre {echoed}." if echoed else _QUALIFIED_HOLD
             if not draft:
                 return finish(notice, final_plan, Outcome.CONTINUE, gen, topic, fallback="pending_notice")
