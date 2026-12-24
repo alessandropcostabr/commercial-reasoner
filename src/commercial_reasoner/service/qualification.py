@@ -30,9 +30,9 @@ _EXPERIENCE_QUESTION = re.compile(
 _DIRECT_GOAL_QUESTION = re.compile(
     r"^(?:qual (?:e |seria )?(?:o |a )?(?:seu |sua )?(?:objetivo|motivacao|proposito|finalidade)"
     r"|(?:seu objetivo|sua motivacao) (?:e|seria)"
-    r"|o que (?:te|voce|essa pessoa) (?:trouxe|busca|interessa mais|motiva)"
+    r"|o que (?:te|voce|essa pessoa|quem vai estudar) (?:trouxe|busca|interessa mais|motiva)"
     r"|o que (?:te|voce) (?:motivou|levou) (?:a |para )"
-    r"|o objetivo (?:principal|dessa pessoa) e"
+    r"|o objetivo (?:principal|dessa pessoa|de quem vai estudar) e"
     r"|por que (?:voce )?(?:quer|deseja|pretende|decidiu|resolveu|escolheu|se interessou|esta interessad[oa])"
     r"|(?:para|pra) que (?:voce )?(?:quer|pretende|vai usar))\b"
 )
@@ -63,8 +63,12 @@ _CONFIRMATION_TAG = re.compile(r",\s*(?:certo|correto|confere|ne|nao e|ou nao)\s
 
 
 _ENROLLMENT_REQUEST = re.compile(
-    r"(?:eu )?(?:quero|gostaria de) (?:me (?:matricular|inscrever)"
-    r"|fazer (?:a|minha) (?:matricula|inscricao))"
+    r"(?:(?:oi|ola|sim|entao)[,.!]* )?(?:eu )?(?:ja )?(?:quero|gostaria de|vou|queria|pode)(?: ja)? "
+    r"(?:me (?:matricular|inscrever)"
+    r"|(?:matricular|inscrever) (?:(?:a )?minha|(?:o )?meu) [a-z]+"
+    r"|fazer (?:a|minha|a minha) (?:matricula|inscricao)"
+    r"|(?:garantir|reservar) (?:a |uma |minha |a minha )?vaga)"
+    r"(?: no curso| nesse curso| neste curso)?(?: agora| hoje| ja| logo)?(?:,? por favor)?"
     r"(?:[.!]+ (?:como faco|como devo proceder))?[.!?]*"
     r"|como (?:faco (?:para|pra)|posso) me (?:matricular|inscrever)[.!?]*"
 )

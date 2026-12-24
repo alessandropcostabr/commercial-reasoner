@@ -253,7 +253,9 @@ def test_confirmacao_no_fim_ainda_repete_pergunta_de_experiencia(confirmation):
 
 @pytest.mark.parametrize(
     "message",
-    ["Quero me matricular. Como faço?", "Gostaria de fazer a inscrição.", "Como posso me inscrever?"],
+    ["Quero me matricular. Como faço?", "Gostaria de fazer a inscrição.", "Como posso me inscrever?",
+     "Quero me matricular agora!", "Quero garantir minha vaga", "Sim, quero matricular minha filha.",
+     "Pode me matricular, por favor?", "Vou fazer minha matrícula hoje"],
 )
 def test_pedido_explicito_de_matricula_encaminha_sem_gerar(message):
     request = _req().model_copy(update={
@@ -275,6 +277,10 @@ def test_pedido_explicito_de_matricula_encaminha_sem_gerar(message):
     "message",
     [
         "Não quero me matricular.",
+        "Quero me matricular se couber no bolso.",
+        "Quero garantir minha vaga, mas quanto custa?",
+        "Vou me matricular em outra escola.",
+        "Queria saber se pode me matricular depois.",
         "Se eu quiser me matricular, quanto vou pagar?",
         'Minha irmã disse "Quero me matricular".',
         "Quero fazer a inscrição. Quanto custa?",
