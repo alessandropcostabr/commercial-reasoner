@@ -244,6 +244,9 @@ def test_formas_de_pagamento_certas_passam(text):
     "À vista, R$ 1.200,00, ou no boleto, entrada de R$ 340,00 mais 5 parcelas de R$ 220,00, total de R$ 1.200,00.",
     # parcelamento com qualificador no trecho à vista (achado do Codex)
     "No Pix, 12x sem juros de R$ 1.200,00; no cartão, 10x de R$ 120,00.",
+    # valor antes de uma forma seguinte: é o total do boleto, não o do cartão (achado do Codex)
+    "No cartão, 10x de R$ 120,00, total de R$ 1.200,00 no boleto, com entrada de R$ 340,00 mais 5x de R$ 220,00.",
+    "No cartão, 10x de R$ 120,00 (total de R$ 1.200,00) no boleto, com entrada de R$ 340,00 mais 5x de R$ 220,00.",
     # o valor vem antes da forma: não dá para saber a quem pertence
     "R$ 1.440,00 à vista, 10x de R$ 120,00 no cartão ou entrada de R$ 340,00 mais 5 parcelas de R$ 220,00 no boleto.",
     "À vista R$ 1.200,00, 10x de R$ 120,00 no boleto, 5 parcelas de R$ 220,00 no cartão.",

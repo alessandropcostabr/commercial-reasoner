@@ -68,6 +68,7 @@ def _in_spans(pos: int, spans: set[tuple[int, int]]) -> bool:
 
 
 _PAYMENT_FORM_RE = re.compile(r"[àa] vista|\bpix\b|cart[ãa]o|boleto", re.IGNORECASE)
+_FORM_SEPARATOR_RE = re.compile(r"[,;]|\b(?:ou|e)\b", re.IGNORECASE)
 
 
 def _each_form_confers(sentence: str, canonical_facts: CanonicalFacts) -> bool:
@@ -84,6 +85,9 @@ def _each_form_confers(sentence: str, canonical_facts: CanonicalFacts) -> bool:
     for start, end in zip(starts, [*starts[1:], len(sentence)]):
         clause = sentence[start:end]
         numbers = list(_NUMBER_RE.finditer(clause))
+        # "..., total de R$ X no boleto, ...": o valor e da forma seguinte, nao desta.
+        if end < len(sentence) and numbers and not _FORM_SEPARATOR_RE.search(clause, numbers[-1].end()):
+            return False
         plans = find_installment_exprs(clause)
         if not plans:
             if len(numbers) != 1 or not numbers[0].group(1) or find_modality_hint(clause) != "upfront" or (
