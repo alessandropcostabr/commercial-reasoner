@@ -75,7 +75,7 @@ def _run_journey(monkeypatch):
             return json.dumps(result)
         data = json.loads(last)
         if "items" in data and "draft" not in data:
-            return json.dumps({"off_topic_ids": []})
+            return json.dumps({"items": [{"id": i["id"], "on_topic": True} for i in data["items"]]})
         if "draft" in data and "customer_message" in data:
             return json.dumps({"supported": True, "asks_goal": False})
         if "draft" in data and "knowledge" in data:

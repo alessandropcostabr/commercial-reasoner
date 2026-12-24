@@ -30,7 +30,7 @@ _EXPERIENCE_QUESTION = re.compile(
 _DIRECT_GOAL_QUESTION = re.compile(
     r"^(?:qual (?:e |seria )?(?:o |a )?(?:seu |sua )?(?:objetivo|motivacao|proposito|finalidade)"
     r"|(?:seu objetivo|sua motivacao) (?:e|seria)"
-    r"|o que (?:te|voce) (?:trouxe|busca|interessa mais|motiva)"
+    r"|o que (?:te|voce|essa pessoa) (?:trouxe|busca|interessa mais|motiva)"
     r"|o que (?:te|voce) (?:motivou|levou) (?:a |para )"
     r"|por que (?:voce )?(?:quer|deseja|pretende|decidiu|resolveu|escolheu|se interessou|esta interessad[oa])"
     r"|(?:para|pra) que (?:voce )?(?:quer|pretende|vai usar))\b"
@@ -73,6 +73,10 @@ _HUMAN_REQUEST = re.compile(
     r"\b(?:falar|conversar|atendimento|atender)\b[^.?!]{0,20}\b(?:com|por) "
     r"(?:uma? |o |a )?(?:pessoa|humano|atendente|alguem|consultora?|secretaria|equipe|vendedora?)\b"
     r"|\batendente humano\b|\bpessoa de verdade\b"
+    # "quero um atendente", "me passa pra uma pessoa"; "quero um atendente de clinica" e a profissao.
+    r"|\b(?:quero|preciso de|gostaria de) (?:uma? )?(?:atendente|humano|consultora?|vendedora?)\b(?! (?:d[eao]|n[ao]|em|veterin))"
+    r"|\bme (?:passa|passe|passar|transfere|transfira|transferir|encaminha|encaminhe|encaminhar) (?:para|pra|pro) "
+    r"(?:uma? |o |a )?(?:atendente|humano|pessoa|alguem|consultora?|vendedora?|secretaria|equipe)\b"
 )
 
 

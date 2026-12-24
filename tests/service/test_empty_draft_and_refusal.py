@@ -147,7 +147,7 @@ def _routed(monkeypatch, **queues):
 
     async def provider(_req, messages, **_kwargs):
         head = messages[0]["content"]
-        kind = next((name for prefix, name in _KINDS if head.startswith(prefix)), "off_topic" if "off_topic" in head
+        kind = next((name for prefix, name in _KINDS if head.startswith(prefix)), "off_topic" if "Você classifica itens" in head
                     else "generate")
         seen.append((kind, messages[-1]["content"]))
         if kind not in pending:
@@ -180,7 +180,7 @@ RAW_DURATION = ('{"response_text":"O curso dura 16 semanas.","technique":"VOSS",
                 '"outcome":"continue","pending_topic":null,"cited_item_ids":["9001"],"knowledge_conflict":null}')
 SUPPORTED = '{"supported":true,"asks_goal":false}'
 NO_CONFLICT = '{"conflict":false,"item_ids":[]}'
-NO_OFF_TOPIC = '{"off_topic_ids": []}'
+NO_OFF_TOPIC = '{"items": [{"id": "9001", "on_topic": true}]}'
 DECLINE = {"id": "age_eligible", "op": "decline", "quote": REFUSAL}
 # Dublê da segunda extração (resposta ainda não medida com o modelo real).
 DIRECTED_DECLINE = json.dumps({"changes": [DECLINE], "facts": []})

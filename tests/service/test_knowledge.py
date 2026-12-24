@@ -244,7 +244,9 @@ def test_conferencia_indisponivel_ou_invalida_falha_fechada(monkeypatch, answer)
     assert llm.llm_verify(_request([DURATION]), "O curso tem 85 horas.") is None
 
 
-@pytest.mark.parametrize("answer", [None, "nada", json.dumps({"off_topic_ids": "984"}), json.dumps({"ids": []})])
+@pytest.mark.parametrize("answer", [None, "nada", json.dumps({"items": "984"}), json.dumps({"ids": []}),
+                                    json.dumps({"items": []}), json.dumps({"items": [{"id": "916", "on_topic": True}]}),
+                                    json.dumps({"items": [{"id": "984", "on_topic": "sim"}]})])
 def test_classificacao_de_assunto_indisponivel_ou_invalida_falha_fechada(monkeypatch, answer):
     _review_provider(monkeypatch, [json.dumps({"supported": True, "asks_goal": False}), json.dumps({"conflict": False, "item_ids": []}), answer])
     req = _request([DURATION])
@@ -280,7 +282,7 @@ def test_reprovacao_geral_se_mantem_com_conferencia_indisponivel(monkeypatch):
 
 def test_item_citado_passa_pela_trava_sem_playbook(monkeypatch):
     calls = _review_provider(monkeypatch, [json.dumps({"supported": True, "asks_goal": False}),
-                                           json.dumps({"conflict": False, "item_ids": []}), json.dumps({"off_topic_ids": []})])
+                                           json.dumps({"conflict": False, "item_ids": []}), json.dumps({"items": [{"id": "104", "on_topic": True}, {"id": "984", "on_topic": True}]})])
     online = {**DURATION, "answer": "O curso é online."}
     req = ReasonRequest(correlation_token=str(uuid4()), message="é online?", stage="qualificacao",
                         knowledge=[online])
@@ -296,7 +298,7 @@ def test_item_citado_passa_pela_trava_sem_playbook(monkeypatch):
 
 def test_item_citado_fora_do_assunto_reprova_a_fala(monkeypatch):
     calls = _review_provider(monkeypatch, [json.dumps({"supported": True, "asks_goal": False}),
-                                           json.dumps({"conflict": False, "item_ids": []}), json.dumps({"off_topic_ids": ["984", 916]})])
+                                           json.dumps({"conflict": False, "item_ids": []}), json.dumps({"items": [{"id": i, "on_topic": False} for i in ("984", 916)]})])
     req = _request([DURATION, MONTHS])
     req._cited_items = [req.knowledge[1]]
     assert llm.llm_verify(req, "O certificado sai depois dos 6 a 8 meses do curso.") == ReplyReview(False, False)
@@ -325,7 +327,7 @@ def test_item_ja_apontado_fora_do_assunto_reprova_sem_nova_consulta(monkeypatch)
 
 def test_segunda_tentativa_com_o_mesmo_item_fora_do_assunto_cai_no_texto_neutro(monkeypatch):
     answers = [json.dumps({"supported": True, "asks_goal": False}),
-               json.dumps({"conflict": False, "item_ids": []}), json.dumps({"off_topic_ids": ["984"]})]
+               json.dumps({"conflict": False, "item_ids": []}), json.dumps({"items": [{"id": "984", "on_topic": False}]})]
     calls = _review_provider(monkeypatch, answers)
     gen = lambda _r: GeneratedTurn(response_text="O certificado sai depois dos 6 a 8 meses.", cited_item_ids=["984"])
     body = _body(reason(_request([DURATION, MONTHS]), gen, llm.llm_verify))

@@ -299,6 +299,14 @@ e `hold` que não bloqueia nada) entrega só essa frase quando a fala apenas
 declarou algo, sem "?", sem pendência real nem conflito. Pergunta sem resposta,
 `hold` que bloqueia algo e encaminhamento deliberado seguem como antes.
 
+O rascunho do gerador ouve, responde e dá valor com fato que tem fonte, em até três frases
+declarativas, com uma instrução por `action`. A única pergunta e o único convite continuam
+sendo os do catálogo: frase do rascunho com "?" sai sozinha, e o resto segue para a revisão.
+Se não sobrar nada, vale a regra do rascunho vazio.
+
+Itens da base que divergem numa fala que só declarou algo não geram pendência nem `hold`: a
+fala é refeita e, se divergir de novo, sai só a frase do passo planejado.
+
 Quando há item perguntado ainda sem resposta e a primeira extração não diz nada
 sobre ele, uma segunda extração dirigida olha só esse item e a mesma fala
 (responde, recusa ou não trata). O resultado passa pelas mesmas validações de

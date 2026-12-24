@@ -133,7 +133,7 @@ def test_papeis_basicos_nao_mudam_quando_so_o_revisor_e_configurado(monkeypatch,
 def test_papeis_do_servico_so_a_revisao_e_o_conflito_usam_o_revisor(monkeypatch):
     sent = _install(monkeypatch, _OPENAI, "gpt-6-luna", review_model="gpt-5.4-mini", effort="low",
                     responder=lambda u, n: _ok(u, [
-                        _VERDICT, '{"conflict": false, "item_ids": []}', '{"off_topic_ids": []}',
+                        _VERDICT, '{"conflict": false, "item_ids": []}', '{"items": [{"id": "104", "on_topic": true}]}',
                         '{"facts": []}', '{"response_text": "oi", "outcome": "continue"}',
                     ][n - 1]))
     req = _req([_ITEM])
@@ -144,7 +144,7 @@ def test_papeis_do_servico_so_a_revisao_e_o_conflito_usam_o_revisor(monkeypatch)
         assert payload["model"] == "gpt-5.4-mini" and payload["reasoning_effort"] == "low"
         assert "temperature" not in payload and payload["max_completion_tokens"] == 2048
     assert relevance["model"] == "gpt-6-luna" and relevance["reasoning_effort"] == "none"
-    assert relevance["temperature"] == 0 and relevance["max_completion_tokens"] == 60
+    assert relevance["temperature"] == 0 and relevance["max_completion_tokens"] == 300
     state = {"interest": {"course": "Auxiliar Veterinário"}, "facts": []}
     _L.llm_extract(ReasonRequest.model_validate({**_req().model_dump(), "commercial_state": state}))
     _L.llm_generate(req)

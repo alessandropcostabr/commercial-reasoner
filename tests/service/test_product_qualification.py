@@ -1090,7 +1090,7 @@ def test_v1_review_calls_use_the_review_role_and_extraction_stays_basic(monkeypa
         '"commitment_category":null,"cited_item_ids":["9001"]}',
         '{"supported":true,"asks_goal":false}',
         '{"conflict":false,"item_ids":[]}',
-        '{"off_topic_ids":[]}',
+        '{"items":[{"id":"9001","on_topic":true}]}',
     ])
 
     async def fake_provider(_req, messages, role="basic", **_kwargs):
@@ -1696,7 +1696,7 @@ def test_v1_both_prompts_say_that_a_general_opening_does_not_declare_intent():
     for text in (extraction, proof):
         assert '"quero saber do curso"' in text and "não declara intent" in text
         assert ("research exige dizer que está só pesquisando ou comparando; considering, que está "
-                "pensando ou avaliando; advance, que quer avançar") in text
+                "pensando ou avaliando") in text and "advance, que quer avançar" in text
 
 
 @pytest.mark.parametrize("value", ["research", "considering"])

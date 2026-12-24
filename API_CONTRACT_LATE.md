@@ -71,11 +71,13 @@ preserva essa evidência. Capacidade da turma não estabelece vagas restantes.
 `history` serve como contexto de conversa. O playbook global legado, a persona
 e a fala do cliente não comprovam atributos da oferta.
 
-O gate determinístico confere dinheiro (`R$`, em qualquer caixa e com marcação como
-`R$ **100**`) e percentuais (`%`), lendo o número com todos os decimais. Uma forma ambígua
+O gate determinístico confere dinheiro (`R$` ou número seguido de “reais”, em qualquer caixa
+e com marcação como `R$ **100**`) e percentuais (`%`), lendo o número com todos os decimais. Uma forma ambígua
 (`1.200.00`) ou com multiplicador (`R$ 1 mil`, `R$ 1k`) bloqueia a resposta. Num intervalo
 (`R$ 100 a 900`), só o número junto do `R$` é conferido.
-Valores em “reais”, número de parcelas sem `R$` e percentuais por extenso
+“100% presencial”, “100% prático” e “100% online” descrevem o formato e não são conferidos
+como dinheiro, salvo em frase que fale de desconto.
+Valores e percentuais por extenso e número de parcelas sem valor junto
 dependem da avaliação semântica. O consumidor aplica as regras de cotação,
 aprovação e entrega.
 
@@ -138,19 +140,22 @@ Uso na engine:
 - o gerador recebe todos os itens e lista os ids que sustentam a fala;
 - o revisor recebe só os itens citados: só um item citado prova atributo descritivo,
   e só se tratar do curso e do assunto perguntados (item de minicurso ou de outro
-  produto não sustenta resposta sobre o curso);
+  produto não sustenta resposta sobre o curso). Se a mensagem não pergunta nada, basta
+  o item tratar do curso do atendimento;
 - com itens enviados, uma conferência dedicada (uma chamada a mais ao modelo) compara
   cada atributo descritivo da fala com o playbook e com todos os itens; divergência
   reprova a fala, e conferência indisponível ou inválida leva ao texto neutro;
 - quando a fala aprovada cita itens, uma classificação própria (outra chamada) lê só os
-  itens citados, a pergunta e o playbook e reprova a fala que se apoia em item de outro
-  curso, minicurso, evento, produto ou assunto; o item apontado fica marcado no turno e
+  itens citados, a pergunta e o playbook, dá um veredito por item e reprova a fala que se
+  apoia em item de outro curso, minicurso, evento, produto ou assunto; o item apontado fica marcado no turno e
   reprova de novo, sem nova chamada, se a tentativa seguinte o citar; classificação
-  indisponível ou inválida leva ao texto neutro;
+  indisponível, inválida ou sem veredito para um item citado leva ao texto neutro;
 - se o gerador ou a conferência apontarem itens que divergem sobre o ponto pedido,
   nenhum valor é afirmado: a fala vira só a frase de confirmação, os itens voltam com
   `use: "conflict"` e, com `commercial_state`, a pendência sai com
-  `reason: "knowledge_conflict"`;
+  `reason: "knowledge_conflict"`. Com `qualification`, se a mensagem só declarou algo e
+  não há ponto pedido, a fala é refeita sem o valor divergente e o passo planejado segue:
+  se a segunda fala também divergir, os itens voltam com `use: "conflict"` e `pending: null`;
 - `[]` liga a chave `knowledge_citations` do envelope sem enviar itens.
 
 Sem o campo, gerador e revisor recebem exatamente o mesmo prompt de antes e o
