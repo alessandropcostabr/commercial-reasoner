@@ -23,7 +23,6 @@ Voce e a consultora. Tom empatico, curto.
 ## Fatos do curso (EXEMPLO ficticio)
 - Preco: R$ 9.999 (NAO usar - e exemplo)
 """
-_PLAYBOOK = "# Playbook\nTecnica por calor do lead."
 
 
 def _req() -> ReasonRequest:
@@ -60,10 +59,7 @@ def test_persona_de_exemplo_do_hermes_so_fornece_o_tom():
 def test_system_prompt_reserva_grounded_para_financeiro_e_ignora_exemplos(monkeypatch, tmp_path):
     soul = tmp_path / "soul.md"
     soul.write_text(_SOUL, encoding="utf-8")
-    pb = tmp_path / "pb.md"
-    pb.write_text(_PLAYBOOK, encoding="utf-8")
     monkeypatch.setenv("LLM_SOUL_PATH", str(soul))
-    monkeypatch.setenv("LLM_PLAYBOOK_PATH", str(pb))
 
     sp = build_system_prompt(_req())
     assert "9.999" not in sp  # exemplo do SOUL nao entra
@@ -73,22 +69,15 @@ def test_system_prompt_reserva_grounded_para_financeiro_e_ignora_exemplos(monkey
     assert "pergunta fechada" in sp
 
 
-def test_playbook_do_request_substitui_arquivo_global_e_vazio_o_suprime(monkeypatch, tmp_path):
+def test_playbook_vem_so_do_request(monkeypatch, tmp_path):
     global_file = tmp_path / "global.md"
     global_file.write_text("REGRA GLOBAL NAO USAR", encoding="utf-8")
     monkeypatch.setenv("LLM_PLAYBOOK_PATH", str(global_file))
-    req = _req().model_copy(update={"playbook": "Converse com clareza."})
-    prompt = build_system_prompt(req)
+    prompt = build_system_prompt(_req().model_copy(update={"playbook": "Converse com clareza."}))
     assert "Converse com clareza." in prompt
-    assert "REGRA GLOBAL NAO USAR" not in prompt
     assert '"value": 1000' in prompt
 
-    empty_prompt = build_system_prompt(_req().model_copy(update={"playbook": ""}))
-    assert "REGRA GLOBAL NAO USAR" not in empty_prompt
-    assert "Converse com clareza." not in empty_prompt
-
-    legacy_prompt = build_system_prompt(_req())
-    assert "REGRA GLOBAL NAO USAR" in legacy_prompt
+    assert "REGRA GLOBAL NAO USAR" not in build_system_prompt(_req())
 
 
 @pytest.mark.parametrize(
@@ -117,7 +106,6 @@ def test_persona_http_padrao_serve_produtos_distintos(monkeypatch, playbook):
 
 def test_messages_mostram_a_conversa_e_terminam_na_mensagem_atual(monkeypatch, tmp_path):
     monkeypatch.setenv("LLM_SOUL_PATH", str(tmp_path / "nao_existe.md"))
-    monkeypatch.setenv("LLM_PLAYBOOK_PATH", str(tmp_path / "nao_existe2.md"))
     msgs = build_messages(_req())
     assert msgs[0]["role"] == "system"
     # A fala já enviada entra como contexto para o modelo não reabrir perguntas.

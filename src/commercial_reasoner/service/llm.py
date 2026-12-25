@@ -16,7 +16,7 @@ Env:
 - LLM_API_KEY   (obrig.) - valor da chave; so vai no header, NUNCA logado.
 - LLM_BASE_URL  (default https://openrouter.ai/api/v1)
 - LLM_MODEL     (default qwen/qwen3-30b-a3b-instruct-2507 - pago barato, JSON confiavel)
-- LLM_SOUL_PATH (voz HTTP opcional) / LLM_PLAYBOOK_PATH (playbook legado)
+- LLM_SOUL_PATH (voz HTTP opcional)
 - LLM_REVIEW_MODEL  (opcional; default = LLM_MODEL) - modelo so das chamadas de revisao
 - LLM_REVIEW_EFFORT (opcional; none|low|medium) - reasoning_effort so da revisao
 
@@ -357,12 +357,6 @@ def build_system_prompt(req: ReasonRequest) -> str:
     Testavel sem rede.
     """
     soul = _persona_sem_exemplos(_read(os.environ.get("LLM_SOUL_PATH")))
-    # LEGACY_COMPAT_ALLOWED card=#2790 remove_by=2026-12-31: caller antigo
-    # ainda omite playbook; string vazia do LATE novo suprime o arquivo global.
-    legacy_playbook = (
-        _read(os.environ.get("LLM_PLAYBOOK_PATH", "docs/PLAYBOOK.md"))
-        if req.playbook is None else ""
-    )
     evidence = json.dumps(_offer_evidence(req), ensure_ascii=False)
     rapport = json.dumps(req.rapport, ensure_ascii=False)
     retry_instruction = {
@@ -393,8 +387,6 @@ def build_system_prompt(req: ReasonRequest) -> str:
         )
     return (
         f"{soul}\n\n"
-        f"Playbook global legado (somente abordagem): "
-        f"{json.dumps(legacy_playbook, ensure_ascii=False)}\n"
         f"Evidência da oferta (JSON): {evidence}\n\n"
         f"{_contact_section(req)}"
         "== DIRETRIZES OBRIGATÓRIAS DO ATENDIMENTO HTTP ==\n"
