@@ -199,9 +199,6 @@ async def reason(request: Request, background: BackgroundTasks):
         generate, verify, extract = _providers()
     except RuntimeError:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="provedor indisponivel") from None
-    if req.playbook is None:
-        # LEGACY_COMPAT_ALLOWED card=#2790 remove_by=2026-12-31: cada linha e uma chamada contavel.
-        logger.warning("legacy_playbook_absent count=1")
     background.add_task(_process, req, secret, generate, verify, extract)
     return {
         "accepted": True,

@@ -99,12 +99,8 @@ def test_abertura_e_outro_produto_recebem_exatamente_a_fonte_do_turno(monkeypatc
 
 
 @pytest.mark.parametrize("playbook", [None, ""])
-def test_global_legado_tem_uso_apenas_no_gerador_e_veto_de_atributo_permanece(monkeypatch, tmp_path, playbook):
-    legacy = tmp_path / "playbook.md"
-    legacy.write_text("O curso é presencial.", encoding="utf-8")
-    monkeypatch.setenv("LLM_PLAYBOOK_PATH", str(legacy))
+def test_sem_playbook_o_veto_de_atributo_permanece(monkeypatch, playbook):
     req = _request(playbook)
-    assert ("O curso é presencial." in llm.build_system_prompt(req)) == (playbook is None)
     calls = _mock_provider(monkeypatch, _verdict(True))
     assert llm.llm_verify(req, "O curso é presencial.") == llm.ReplyReview(False, False)
     assert calls == []
