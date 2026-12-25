@@ -8,7 +8,8 @@ services:
       honcho-pg: { condition: service_healthy }
       honcho-redis: { condition: service_healthy }
     ports:
-      - "0.0.0.0:38000:8000"
+      # So atende o proprio host; para clientes de outra maquina, HONCHO_BIND=<IP da rede privada>.
+      - "${HONCHO_BIND:-127.0.0.1}:38000:8000"
     healthcheck:
       test: ["CMD-SHELL", "/app/.venv/bin/python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=2).read()\""]
       interval: 5s
